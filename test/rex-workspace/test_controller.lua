@@ -322,6 +322,10 @@ handoff.c:layout_changed("session")
 handoff.c:tick(2); handoff.c:tick(3)
 check(handoff_layer.layout.split.ratio == 0.7,
   "the post-mount correction runs once instead of continuously overriding border dragging")
+handoff_layer.layout.split.ratio = 0.499
+handoff.c:layout_changed("session")
+check(handoff_layer.layout.split.ratio == 0.8,
+  "a delayed equal split from the same client is repaired without a new owner handoff")
 handoff.request("select", "A:1")
 handoff_layer.blocks[#handoff_layer.blocks + 1] = { block_id = handoff_state.detail, owner = "app-owner" }
 handoff_layer.layout.split.ratio = 0.5

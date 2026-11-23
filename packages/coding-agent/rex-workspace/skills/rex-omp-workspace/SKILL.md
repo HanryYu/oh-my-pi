@@ -100,7 +100,7 @@ printf '%s\n' '{"type":"open-terminal"}' |
 
 For a detected GUI editor, use `{"type":"open-editor"}` through the same request interface. A project terminal is reused and selected inside Rex; hiding the sidebar does not close it.
 
-To set the sidebar width on an existing conversation, send `{"type":"set-width","width":20}` through the same request interface. Width is an integer percentage from 15 to 35. This saves a workspace override, applies the actual Rex split, and survives observer restart without restarting the conversation or its agents. The controller also corrects the split once after the GUI mounts a new observer pane. Ordinary status updates do not undo subsequent manual border dragging; an explicit show restores the configured width.
+To set the sidebar width on an existing conversation, send `{"type":"set-width","width":20}` through the same request interface. Width is an integer percentage from 15 to 35. This saves a workspace override, applies the actual Rex split, and survives observer restart without restarting the conversation or its agents. On a native layout event, the controller corrects a managed border that Rex reset to about 50/50. Other manually dragged widths are left alone; an explicit show restores the configured width.
 
 Read the response and report failures. After a timeout, inspect existing state before retrying so a successful first request does not create duplicate terminals or services. A launch acknowledgement alone does not prove that a server is ready or a build passed. Verify only when the task calls for it, using the returned target and the installed Rex CLI guidance.
 

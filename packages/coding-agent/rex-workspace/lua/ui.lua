@@ -13,6 +13,35 @@ function M.anchor_owner(window, anchor)
         end
     end
 end
+
+local function contains_block(node, id)
+    if type(node) ~= "table" then return false end
+    local split = node.split
+    return node.block_id == id or (split and
+        (contains_block(split.before, id) or contains_block(split.after, id)))
+end
+
+local function sidebar_split(node, anchor, panel)
+    local split = type(node) == "table" and node.split
+    if not split then return nil end
+    if split.direction == "horizontal" and contains_block(split.before, anchor)
+            and contains_block(split.after, panel) then return split end
+    return sidebar_split(split.before, anchor, panel) or sidebar_split(split.after, anchor, panel)
+end
+
+-- The app can restore its default equal split even when pane ownership has
+-- not changed. Match only the managed border, not other splits or manual widths.
+function M.sidebar_is_equal(view, anchor, panel)
+    for _, window in ipairs(view.windows or {}) do
+        for _, layer in ipairs(window.layers or {}) do
+            local split = sidebar_split(layer.layout, anchor, panel)
+            -- A pixel-aligned divider can report slightly less or more than 0.5.
+            if split then return type(split.ratio) == "number" and math.abs(split.ratio - 0.5) < 0.01 end
+        end
+    end
+    return false
+end
+
 function M.select_window(api, session, owner, window, block)
     if not owner then return true end
     local client, err = api.call("client.inspect", {client_id = owner})

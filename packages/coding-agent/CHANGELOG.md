@@ -27,9 +27,11 @@
 - New Rex workspace tabs open in the conversation's owning app with input focused on the conversation.
 - Rex workspace tabs follow native session titles, use the project name before a title exists, and preserve subsequent manual renames.
 - Rex workspaces default to an 80/20 split, reapply configured widths when restoring existing panels, and can save width changes for running conversations without restarting them.
-- Rex corrects sidebar widths after GUI ownership handoff, including agent-detail mounting, without continuously overriding later manual resizing.
+- Rex restores the configured sidebar width when the GUI silently resets a managed split to 50/50, even without an ownership change.
 - Project script configuration follows the originating OMP session's config home even when the Rex observer has a different environment.
 - Rex accepts portable project scripts from nested Git worktrees while rejecting paths into a different checkout.
+- Rex recognizes both legacy `omp ps` arrays and the current daemon board's scoped process units during service discovery.
+
 ## [19.0.0] - 2026-11-18
 
 ### Breaking Changes

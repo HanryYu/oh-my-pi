@@ -975,26 +975,37 @@ class ProjectState:
         self._supervisor_at = now
         try:
             raw = self._run([self.omp_executable, "ps", "--plain", "--json", "--dir", self.cwd]).stdout
-            reports = json.loads(raw)
+            output = json.loads(raw)
+            board = isinstance(output, dict)
+            reports = output.get("reports") if board else output
             if not isinstance(reports, list):
-                raise ProjectError("omp ps JSON 顶层不是列表")
+                raise ProjectError("omp ps JSON reports 格式无效")
             rows = []
             for report in reports:
                 if not isinstance(report, dict):
                     raise ProjectError("omp ps JSON scope 格式无效")
-                if report.get("kind") != "project" or os.path.realpath(report.get("projectDir", "")) != self.cwd:
+                if board:
+                    scope = report.get("scope")
+                    if not isinstance(scope, dict):
+                        raise ProjectError("omp ps JSON scope 格式无效")
+                    kind, directory, entries = scope.get("kind"), scope.get("dir"), report.get("units")
+                else:
+                    kind, directory, entries = report.get("kind"), report.get("projectDir"), report.get("daemons")
+                if kind != "project" or not isinstance(directory, str) or os.path.realpath(directory) != self.cwd:
                     continue
-                if not isinstance(report.get("daemons"), list):
-                    raise ProjectError("omp ps JSON daemons 格式无效")
-                for row in report["daemons"]:
+                if not isinstance(entries, list):
+                    raise ProjectError("omp ps JSON 服务列表格式无效")
+                for row in entries:
                     if not isinstance(row, dict):
-                        raise ProjectError("omp ps JSON daemon 格式无效")
-                    pid = row.get("pid")
-                    if type(pid) is int and pid > 0 and row.get("state") not in ("exited", "failed"):
-                        # The scope is authoritative; cwd further prevents a
-                        # service launched for another project from leaking in.
-                        if isinstance(row.get("cwd"), str) and _within(row["cwd"], self.root):
-                            rows.append(row)
+                        raise ProjectError("omp ps JSON 服务格式无效")
+                    cwd = row.get("cwd")
+                    if row.get("state") in ("exited", "failed") or not isinstance(cwd, str) or not _within(cwd, self.root):
+                        continue
+                    pids, name = (row.get("pids"), row.get("label") or row.get("key")) if board else (
+                        (row.get("pid"),), row.get("name"))
+                    if not isinstance(pids, (list, tuple)):
+                        raise ProjectError("omp ps JSON 服务进程列表格式无效")
+                    rows.extend({"pid": pid, "name": name} for pid in pids if type(pid) is int and pid > 0)
             self._supervisor, self._supervisor_error = rows, None
         except (ProjectError, ValueError, TypeError) as error:
             # Never call a failed refresh an empty successful observation, and

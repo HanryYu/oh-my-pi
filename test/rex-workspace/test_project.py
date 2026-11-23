@@ -728,6 +728,25 @@ class ServerOwnershipTests(unittest.TestCase):
             self.assertIsNone(error)
             self.assertEqual([row["pid"] for row in services], [200])
 
+    def test_supervisor_reads_scoped_units_from_current_omp_board(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = str(Path(temporary).resolve())
+            state = project.ProjectState(root, 100, str(Path(root) / "state"))
+            self.addCleanup(state.close)
+            live = {"kind": "proc", "cwd": root, "state": "ready", "label": "web", "pids": [200, 201]}
+            board = {"daemon": {"pid": 900}, "reports": [
+                {"scope": {"kind": "global"}, "units": [dict(live, pids=[901])]},
+                {"scope": {"kind": "project", "dir": "/elsewhere"}, "units": [dict(live, pids=[902])]},
+                {"scope": {"kind": "project", "dir": root}, "units": [
+                    live, dict(live, cwd="/elsewhere", pids=[903]), dict(live, state="exited", pids=[904]),
+                ]},
+            ]}
+            result = subprocess.CompletedProcess([], 0, json.dumps(board).encode(), b"")
+            with mock.patch.object(state, "_run", return_value=result):
+                services, error = state._supervisor_rows()
+            self.assertIsNone(error)
+            self.assertEqual(services, [{"pid": 200, "name": "web"}, {"pid": 201, "name": "web"}])
+
     def test_listener_requires_both_owned_ancestry_and_project_cwd(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = str(Path(temporary).resolve())
