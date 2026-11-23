@@ -25,6 +25,7 @@
 - Rex workspaces default to an 80/20 split, reapply configured widths when restoring existing panels, and can save width changes for running conversations without restarting them.
 - Rex corrects sidebar widths after GUI ownership handoff, including agent-detail mounting, without continuously overriding later manual resizing.
 - Project script configuration follows the originating OMP session's config home even when the Rex observer has a different environment.
+- Rex accepts portable project scripts from nested Git worktrees while rejecting paths into a different checkout.
 ## [19.0.0] - 2026-11-18
 
 ### Breaking Changes

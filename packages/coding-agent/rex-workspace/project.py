@@ -321,7 +321,9 @@ class ProjectState:
             if os.path.isabs(word) and any(_within(word, root) for root in self._worktrees):
                 raise ProjectError("共享命令不能指向 checkout 绝对路径: " + _text(word))
             path = os.path.realpath(os.path.join(cwd, word))
-            if any(root != self.root and _within(path, root) for root in self._worktrees):
+            # For nested checkouts, the innermost worktree owns the path.
+            owner = max((root for root in self._worktrees if _within(path, root)), key=len, default=None)
+            if owner is not None and owner != self.root:
                 raise ProjectError("命令不能回落其他 worktree: " + _text(word))
 
     def _curated_config(self):

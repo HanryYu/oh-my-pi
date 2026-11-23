@@ -221,6 +221,22 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.state.script_snapshot()["scripts"][0]["label"], "Current")
         self.assertEqual(self.state.script_snapshot()["project"]["revision"], 2)
 
+    def test_nested_worktree_saves_local_commands_but_rejects_other_checkout_paths(self):
+        self.repository()
+        nested = self.repo / "nested checkout"
+        self.git("worktree", "add", "-b", "nested", str(nested))
+        second = self.observer(nested)
+        command = "env MODE=dev cat ./tracked.txt"
+        saved = second.set_scripts([{"name": "Read", "command": command, "cwd": "."}], 0)
+        self.assertEqual(saved["errors"], [])
+        self.assertEqual(saved["scripts"][0]["executionCwd"], str(nested))
+        self.assertEqual(self.state.script_snapshot()["scripts"][0]["command"], command)
+
+        for state, command in ((second, "cat ../tracked.txt"),
+                               (self.state, 'cat "nested checkout/tracked.txt"')):
+            with self.subTest(command=command), self.assertRaisesRegex(project.ProjectError, "其他 worktree"):
+                state.set_scripts([{"name": "Foreign", "command": command, "cwd": "."}], 1)
+
     def test_subdirectories_and_symlink_checkout_alias_share_git_identity(self):
         self.repository()
         nested = self.repo / "packages" / "app"
