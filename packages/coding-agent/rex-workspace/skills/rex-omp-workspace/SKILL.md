@@ -90,6 +90,10 @@ jq -nc --arg id "$script_id" '{type:"run-script",id:$id}' |
     --anchor "$REX_BLOCK" --view panel
 ```
 
+Running selected scripts appear in the sidebar's bottom task list. Click one or select it with the keyboard and press Enter to open its real task details in a floating view bound to the same workspace tab. The equivalent panel request is `{"type":"open-task","id":"<running-script-id>"}` through the same request interface. IDs are checked against the current selection and its live `ProjectState` child process; an exited, changed, or foreign script cannot be opened as a running task.
+
+The task view shows the script name, command, working directory, PID and recent combined stdout/stderr. It follows the log by default; use arrows, Page Up/Down or the mouse wheel to scroll, Home for command/path details, and End to resume following. Escape or `q` closes only the view, never the script. An already-open view keeps the exit status and output after completion. Logs remain at the displayed private log path after closing the view; the viewer reads only a bounded recent tail and never polls terminal captures. Re-running a script does not replace an already-open invocation's details. Observer restart does not adopt old processes or recover a running-task list.
+
 To open a project terminal when requested:
 
 ```sh

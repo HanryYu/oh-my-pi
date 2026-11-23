@@ -27,7 +27,7 @@ import uuid
 from project import ProjectError, ProjectState
 
 FRAME_LIMIT = 1024 * 1024
-PUBLISH_NAMES = frozenset(("view.json", "workspace.json", "preview.json", "curation-request.json"))
+PUBLISH_NAMES = frozenset(("view.json", "workspace.json", "preview.json", "task.json", "curation-request.json"))
 ROOT_PATTERN = re.compile(r"rsv-(\d+)-(\d+)-([a-f0-9]{10})\Z")
 
 
@@ -279,12 +279,14 @@ class ProjectSlot:
         self.kind = None
         self.refresh_at = 0
         self.retired = False
+        self.task = None
+        self.task_at = 0
 
     def enqueue(self, kind, request=None):
-        if kind == "refresh" and (self.kind == kind or any(item[0] == kind for item in self.pending)):
+        if kind in ("refresh", "task-tail") and (self.kind == kind or any(item[0] == kind for item in self.pending)):
             return
         if len(self.pending) >= 8:
-            if kind == "refresh":
+            if kind in ("refresh", "task-tail"):
                 return
             raise ValueError("project action queue is full")
         self.pending.append((kind, request))
@@ -301,6 +303,28 @@ class ProjectSlot:
             return project.commit(request.get("message"))
         if kind == "run-script":
             return project.run_script(request.get("id"))
+        if kind == "open-task":
+            run = project.open_task(request.get("id"))
+            snapshot = project.task_snapshot(run)
+            self.task = {"token": request["taskToken"], "run": run, "snapshot": snapshot}
+            return {"taskToken": self.task["token"], "task": snapshot}
+        if kind == "task-tail":
+            if self.task is None:
+                return None
+            task = self.task
+            try:
+                snapshot = project.task_snapshot(task["run"])
+            except (OSError, ProjectError) as error:
+                snapshot = dict(task["snapshot"], error=text(error))
+                self.task = None
+            if snapshot == task["snapshot"]:
+                return None
+            task["snapshot"] = snapshot
+            return {"taskToken": task["token"], "task": snapshot}
+        if kind == "close-task":
+            if self.task and self.task["token"] == request.get("taskToken"):
+                self.task = None
+            return None
         if kind == "open-editor":
             return project.open_editor()
         if kind == "open-url":
@@ -502,12 +526,14 @@ class Watcher:
             if not slot or not isinstance(request, dict):
                 raise ValueError("project is not observed")
             action = request.get("type")
-            if action not in ("diff", "commit", "run-script", "open-editor", "open-url"):
+            if action not in ("diff", "commit", "run-script", "open-task", "close-task", "open-editor", "open-url"):
                 raise ValueError("unknown project action")
-            if action in ("run-script", "open-url"):
-                rows = slot.snapshot.get("scripts" if action == "run-script" else "servers", [])
+            if action in ("run-script", "open-task", "open-url"):
+                rows = slot.snapshot.get("servers" if action == "open-url" else "scripts", [])
                 if not isinstance(request.get("id"), str) or not any(row.get("id") == request["id"] for row in rows):
                     raise ValueError("item is not in current project snapshot")
+            if action in ("open-task", "close-task") and (type(request.get("taskToken")) is not int or request["taskToken"] < 1):
+                raise ValueError("invalid task view token")
             slot.enqueue(action, dict(request))
         else:
             raise ValueError("unknown worker command")
@@ -526,16 +552,22 @@ class Watcher:
                     if kind == "refresh":
                         slot.snapshot = result
                         self.emit({"type": "project", "root": key, "project": result})
-                    else:
+                    elif kind in ("open-task", "task-tail"):
+                        if result is not None:
+                            self.emit({"type": "response", "root": key, "event": dict(result, type="task")})
+                    elif kind != "close-task":
                         self.emit({"type": "response", "root": key, "event": {
                             "type": "diff" if kind == "diff" else "notice", "text": text(result, 120000 if kind == "diff" else 2000)}})
                 except Exception as error:
                     self.emit({"type": "response", "root": key, "event": {"type": "notice", "error": True, "text": text(error)}})
-                if kind != "refresh":
+                if kind not in ("refresh", "task-tail", "close-task"):
                     slot.refresh_at = 0
             if now - slot.refresh_at >= 2.5:
                 slot.enqueue("refresh")
                 slot.refresh_at = now
+            if slot.task is not None and now - slot.task_at >= 1:
+                slot.enqueue("task-tail")
+                slot.task_at = now
             if slot.future is None and slot.pending:
                 slot.kind, request = slot.pending.popleft()
                 slot.future = self.pool.submit(slot.execute, slot.kind, request)

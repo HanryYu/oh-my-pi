@@ -110,19 +110,26 @@ function M.new(send)
                 if item.selected then item[2] = "accent" end
             end
         end
+        local tasks, task_ids = {}, {}
+        for _, task in ipairs(project.tasks or project.scripts or {}) do
+            if type(task) == "table" and type(task.id) == "string" and
+                    (project.tasks ~= nil or task.state == "running") then
+                tasks[#tasks + 1], task_ids[task.id] = task, true
+            end
+        end
         local scripts = {}
         for _, script in ipairs(project.scripts or {}) do
             if #scripts >= 6 then break end
-            if type(script) == "table" and type(script.id) == "string" then scripts[#scripts + 1] = script end
-        end
-        local function script_row(script)
-            local label = ui.field(script, "label", script.id)
-            add((script.state == "running" and "" or "Run ") .. label,
-                script.state == "failed" and "error" or "", {"run-script", script.id}, "script:" .. script.id,
-                script.state and ui.field(script, "state", "") or nil)
+            if type(script) == "table" and type(script.id) == "string" and not task_ids[script.id] then
+                scripts[#scripts + 1] = script
+            end
         end
         if group("scripts", "Scripts", #scripts > 0 and #scripts or nil) then
-            for _, script in ipairs(scripts) do script_row(script) end
+            for _, script in ipairs(scripts) do
+                add("Run " .. ui.field(script, "label", script.id), script.state == "failed" and "error" or "",
+                    {"run-script", script.id}, "script:" .. script.id,
+                    script.state and ui.field(script, "state", "") or nil)
+            end
             local curation = s.scriptCuration or {}
             local pending = self.curation_pending or curation.phase == "queued" or curation.phase == "running"
             if pending then
@@ -157,6 +164,15 @@ function M.new(send)
             add("", "", nil, "gap:error")
             for i, line in ipairs(ui.wrap("! " .. ui.sanitize(project.error, true), math.max(1, self.width - 2))) do
                 add("  " .. line, "error", nil, "error:" .. i)
+            end
+        end
+        if #tasks > 0 then
+            for i = 1, math.max(1, self.height - #rows - #tasks - 2) do
+                add("", "", nil, "gap:running:" .. i)
+            end
+            add("Running · " .. #tasks, "heading", nil, "running")
+            for _, task in ipairs(tasks) do
+                add(ui.field(task, "label", task.id), "accent", {"open-task", task.id}, "task:" .. task.id, "›")
             end
         end
         return rows

@@ -118,6 +118,7 @@ function Controller:publish(state)
     sessionId = source.sessionId, panel = state.panel, detail = state.detail,
     taskId = source.taskId,
     preview = state.preview, previewLayer = state.preview_layer, window = state.window,
+    previewKind = state.preview_kind,
     windowLabel = state.window_label, customLabel = state.custom_label,
     terminal = state.project_terminal,
     widthOverride = state.width_override,
@@ -187,9 +188,16 @@ function Controller:close_detail(state)
   self:close_block(state, id)
 end
 
+function Controller:stop_task(state)
+  local token = state.task_token
+  state.task_token = nil
+  if token then self:emit(state, "project", { request = { type = "close-task", taskToken = token } }) end
+end
+
 function Controller:close_preview(state, restore_focus)
   local id, layer = state.preview, state.preview_layer
-  state.preview, state.preview_layer = nil, nil
+  state.preview, state.preview_layer, state.preview_kind = nil, nil, nil
+  self:stop_task(state)
   local active = false
   if restore_focus and id then
     local ok, view = pcall(self.view, self, state)
@@ -245,7 +253,10 @@ function Controller:adopt(state, saved)
       else self:close_detail(state) end
     end
     if saved.preview and window_of(view, saved.preview) == owner then
-      state.preview, state.preview_layer = saved.preview, saved.previewLayer
+      if saved.previewKind == "task" then
+        -- Process tracking is intentionally not recovered across observer restarts.
+        self:close_block(state, saved.preview)
+      else state.preview, state.preview_layer = saved.preview, saved.previewLayer end
     end
     self:observe(state)
   else
@@ -351,23 +362,48 @@ function Controller:select(state, key)
   self:publish(state)
 end
 
-function Controller:preview(state, event)
-  if not state.panel or state.hidden then return end
-  local view = self:view(state)
-  if not window_of(view, state.panel) then return end
-  if state.preview and not window_of(view, state.preview) then
-    state.preview, state.preview_layer = nil, nil
+function Controller:open_task(state, id)
+  if type(id) ~= "string" then error("Invalid task ID", 0) end
+  if not state.panel or state.hidden then error("The workspace panel is closed", 0) end
+  local view, window = self:valid_anchor(state)
+  if window_of(view, state.panel) ~= window or state.window ~= window.window_id then
+    error("The workspace panel is no longer in its source window", 0)
   end
-  self:write(state, "preview.json", { v = 1, title = "Changes", text = event.text or "", diff = true })
+  self:close_preview(state, false)
+  state.task_seq = (state.task_seq or 0) + 1
+  state.task_token = state.task_seq
+  self:emit(state, "project", { request = { type = "open-task", id = id, taskToken = state.task_token } })
+end
+
+function Controller:preview(state, event)
+  local task = event.type == "task"
+  if task and (not state.task_token or event.taskToken ~= state.task_token) then return end
+  if not state.panel or state.hidden then return end
+  if task and state.preview and state.preview_kind == "task" then
+    self:write(state, "task.json", { v = 1, task = event.task })
+    return
+  end
+  local view, window = self:valid_anchor(state)
+  if window_of(view, state.panel) ~= window or state.window ~= window.window_id then return end
+  if not task and state.task_token then self:close_preview(state, false) end
+  if state.preview and not window_of(view, state.preview) then
+    state.preview, state.preview_layer, state.preview_kind = nil, nil, nil
+  end
+  local program, label = task and "task" or "preview", task and "Task" or "Changes"
+  if task then
+    self:write(state, "task.json", { v = 1, task = event.task })
+  else
+    self:write(state, "preview.json", { v = 1, title = label, text = event.text or "", diff = true })
+  end
   if state.preview then
-    self:call("session.focus_block", { session_id = state.source.session, block_id = state.preview })
+    -- Live output must not repeatedly steal focus from the user's current pane.
+    if not task then self:call("session.focus_block", { session_id = state.source.session, block_id = state.preview }) end
     return
   end
   local created = self:call("session.new_layer", { session_id = state.source.session,
-    window_id = state.window, bounds = { 0.08, 0.07, 0.84, 0.86 }, focus = true,
-    layout = self:layout("preview", state, "Changes") })
-  state.preview = created.block_ids[1]
-  state.preview_layer = created.layer_id
+    window_id = window.window_id, bounds = { 0.08, 0.07, 0.84, 0.86 }, focus = true,
+    layout = self:layout(program, state, label) })
+  state.preview, state.preview_layer, state.preview_kind = created.block_ids[1], created.layer_id, task and "task" or "diff"
   self:disown(state, state.preview)
   self:publish(state)
 end
@@ -454,6 +490,7 @@ function Controller:request(event)
       if state.panel and not state.hidden then self:apply_width(state) end
       self:publish(state)
     elseif kind == "select" then self:select(state, request.key)
+    elseif kind == "open-task" then self:open_task(state, request.id)
     elseif kind == "curate-scripts" then
       if state.hidden or not state.panel then error("The workspace panel is closed", 0) end
       if not state.source.capabilities or not state.source.capabilities.scriptCuration then
@@ -490,7 +527,7 @@ function Controller:event(event)
     local state = self.roots[event.root]
     if not state then return end
     local response = event.event or {}
-    if response.type == "diff" then self:preview(state, response)
+    if response.type == "diff" or response.type == "task" then self:preview(state, response)
     elseif response.type == "notice" then self:notice(state, response.text, response.error) end
   end
 end
@@ -505,7 +542,8 @@ function Controller:block_closed(session, id)
       elseif id == state.detail then state.detail, state.selected = nil, nil; self:publish(state)
       elseif id == state.project_terminal then state.project_terminal = nil; self:publish(state)
       elseif id == state.preview then
-        state.preview, state.preview_layer = nil, nil
+        state.preview, state.preview_layer, state.preview_kind = nil, nil, nil
+        self:stop_task(state)
         self:publish(state)
       end
     end

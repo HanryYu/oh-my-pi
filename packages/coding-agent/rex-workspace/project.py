@@ -90,6 +90,7 @@ class ProjectState:
     SUPERVISOR_INTERVAL = 15
     DIFF_LIMIT = 512 * 1024
     SCRIPT_SCAN_LIMIT = 4096
+    TASK_TAIL_LIMIT = 96 * 1024
 
     def __init__(self, cwd, omp_pid, state_dir, *, omp_executable="omp", command_path=None, agent_dir=None, config_home=None):
         self.cwd = os.path.realpath(cwd)
@@ -881,9 +882,59 @@ class ProjectState:
                 self._script_failures[id] = message
                 raise ProjectError(message) from error
             self._children.append(child)
-            self._script_runs[id] = {"child": child, "logFile": path}
+            self._script_runs[id] = {"child": child, "logFile": path,
+                                     "label": script["label"], "command": script["command"],
+                                     "cwd": script["_cwd"]}
             self._script_failures.pop(id, None)
         return "已启动 %s · PID %d · %s" % (_text(script["label"]), child.pid, path)
+
+    def open_task(self, id):
+        """Authorize a live selected script, then retain this exact invocation."""
+        with self._lock:
+            if self._closed:
+                raise ProjectError("项目观察已关闭")
+            if not isinstance(id, str) or id not in self._scripts:
+                raise ProjectError("命令不在当前项目快照中")
+            self._script_project()
+            current, _, errors, _ = self._load_scripts()
+            if id not in current:
+                raise ProjectError("命令已变化，请刷新后重试" + (": " + "; ".join(errors) if errors else ""))
+            run = self._script_runs.get(id)
+            if not run or run["child"].poll() is not None:
+                raise ProjectError("脚本已停止，请刷新")
+            return dict(run, id=id)
+
+    def task_snapshot(self, task):
+        """Read only a bounded file tail; never scrape a terminal or signal a job."""
+        child = task["child"]
+        code = child.poll()
+        snapshot = {key: _text(task[key]) for key in ("id", "label", "command", "cwd", "logFile")}
+        snapshot.update(pid=child.pid, state="running" if code is None else "done" if code == 0 else "failed",
+                        exitCode=code, text="", offset=0, truncated=False)
+        fd = os.open(task["logFile"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise ProjectError("任务日志不是私有普通文件")
+            stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+            cached = task.get("_tail")
+            if cached and cached[0] == stamp:
+                snapshot.update(text=cached[1], offset=cached[2], truncated=cached[2] > 0)
+                return snapshot
+            offset = max(0, info.st_size - self.TASK_TAIL_LIMIT)
+            stream.seek(offset)
+            raw = stream.read(self.TASK_TAIL_LIMIT)
+        if offset:
+            # A tail can begin in the middle of UTF-8 or an output line.
+            newline = raw.find(b"\n")
+            if newline >= 0:
+                offset += newline + 1
+                raw = raw[newline + 1:]
+        snapshot.update(text=_text(raw.decode("utf-8", "replace")), offset=offset,
+                        truncated=offset > 0)
+        task["_tail"] = (stamp, snapshot["text"], offset)
+        return snapshot
 
     def _editor(self):
         for label, executable, bundle, binary in (
