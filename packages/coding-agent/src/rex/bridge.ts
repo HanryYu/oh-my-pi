@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { getAgentDir, prompt, tryAcquireFileLock } from "@oh-my-pi/pi-utils";
+import { isInteractiveHost } from "@oh-my-pi/pi-utils/env";
 import type { ExtensionAPI, ExtensionContext } from "../extensibility/extensions/types";
 import curateProjectScripts from "../prompts/rex/curate-project-scripts.md" with { type: "text" };
 import type { AgentRef, AgentRegistryApi } from "../registry/agent-registry";
@@ -356,7 +357,7 @@ class Workspace {
 
 	constructor(private ctx: ExtensionContext, private pi: ExtensionAPI, private warn: (message: string) => void, width: number, private agentDir: string) {
 		this.sessionId = ctx.sessionManager.getSessionId();
-		this.#display = { action: "hide", seq: 0, width };
+		this.#display = { action: isInteractiveHost() ? "show" : "hide", seq: 0, width };
 		this.#registry = pi.pi.AgentRegistry.global();
 		this.#main = { state: "idle", intent: "", cwd: ctx.cwd, startedAt: Date.now() };
 		this.#unsubscribe = this.#registry.onChange(event => {
