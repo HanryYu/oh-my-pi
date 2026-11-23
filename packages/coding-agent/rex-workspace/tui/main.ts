@@ -1,0 +1,164 @@
+import { BoxRenderable, createCliRenderer, RGBA, TextAttributes, TextRenderable } from "@opentui/core";
+import type { Subprocess } from "bun";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Detail } from "./detail";
+import { type Action, Panel, type Style } from "./panel";
+import { clean } from "./text";
+
+const [kind, directory, mode, ...command] = Bun.argv.slice(2);
+if ((kind !== "panel" && kind !== "diff" && kind !== "task") || !directory?.startsWith("/") ||
+	(mode !== undefined && mode !== "request" && mode !== "observer") ||
+	(mode !== undefined && !command[0]?.startsWith("/")) || (kind === "panel" && !mode)) {
+	throw new Error("Usage: tui-entry panel|diff|task /snapshot/root [request|observer /command …]");
+}
+
+// The terminal's default background/foreground and live indexed palette are the
+// same roles used by the Rex workspace. Do not probe or override them ourselves.
+const defaultFg = RGBA.defaultForeground();
+const foreground: Record<Style, RGBA> = {
+	text: defaultFg, heading: defaultFg, muted: RGBA.fromIndex(8), accent: RGBA.fromIndex(6),
+	selected: RGBA.fromIndex(6), error: RGBA.fromIndex(1), good: RGBA.fromIndex(2),
+};
+const renderer = await createCliRenderer({
+	backgroundColor: RGBA.defaultBackground(), screenMode: "alternate-screen",
+	consoleMode: "disabled", openConsoleOnError: false, exitOnCtrlC: false,
+	useKittyKeyboard: null, useMouse: true, enableMouseMovement: false,
+});
+const source = join(directory, kind === "panel" ? "view.json" : kind === "diff" ? "preview.json" : "task.json");
+let closing = false;
+let queue = Promise.resolve();
+let observer: Subprocess<"pipe", "ignore", "pipe"> | undefined;
+
+function finish() {
+	if (closing) return;
+	closing = true;
+	renderer.destroy();
+}
+
+function send(action: Action) {
+	if (closing) return;
+	const exit = action.type === "hide" || action.type === "close-preview";
+	if (!mode || (exit && mode === "observer" && action.type === "hide")) {
+		if (exit) finish();
+		return;
+	}
+	queue = queue.then(async () => {
+		if (closing) return;
+		const payload = `${JSON.stringify(action)}\n`;
+		try {
+			if (observer) {
+				if (observer.exitCode !== null || observer.signalCode !== null) throw new Error("Workspace observer stopped");
+				observer.stdin.write(payload);
+				await observer.stdin.flush();
+			} else {
+				const child = Bun.spawn(command, { stdin: new Response(payload), stdout: "ignore", stderr: "pipe",
+					signal: AbortSignal.timeout(4000) });
+				const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+				if (code !== 0) throw new Error(clean(error, true) || "Workspace request failed");
+			}
+			if (exit) finish();
+		} catch (error) {
+			model.report(error instanceof Error ? error.message : String(error), true);
+			if (exit) finish();
+			else draw();
+		}
+	});
+}
+
+const model = kind === "panel" ? new Panel(send) : new Detail(kind, () => send({ type: "close-preview" }));
+const screen = new BoxRenderable(renderer, {
+	width: "100%", height: "100%", flexDirection: "column", overflow: "hidden",
+	onMouseDown(event) { if (event.button === 0) { model.mouse("down", event.x, event.y); draw(); } },
+	onMouseUp(event) { if (event.button === 0) { model.mouse("up", event.x, event.y); draw(); } },
+	onMouseDrag(event) { model.mouse("drag", event.x, event.y); draw(); },
+	onMouseScroll(event) {
+		if (event.scroll?.direction === "up" || event.scroll?.direction === "down") {
+			model.mouse("scroll", event.x, event.y, event.scroll.direction === "up" ? -3 : 3);
+			draw();
+		}
+	},
+});
+renderer.root.add(screen);
+const slots: TextRenderable[] = [];
+function draw() {
+	if (closing) return;
+	const height = Math.max(1, renderer.height);
+	// Leave the last column unused, matching Rex's existing workspace chrome.
+	const width = Math.max(1, renderer.width - 1);
+	const rows = model.render(width, height);
+	while (slots.length > height) slots.pop()!.destroy();
+	for (let index = 0; index < height; index++) {
+		const row = rows[index];
+		const style = row?.style ?? "text";
+		const fg = foreground[style];
+		const attributes = style === "heading" || style === "selected" ? TextAttributes.BOLD : 0;
+		let node = slots[index];
+		if (!node) {
+			node = new TextRenderable(renderer, { width: "100%", height: 1, flexShrink: 0,
+				content: row?.text ?? "", fg, attributes, selectable: false, wrapMode: "none" });
+			slots[index] = node;
+			screen.add(node);
+		} else {
+			node.content = row?.text ?? "";
+			node.fg = fg;
+			node.attributes = attributes;
+		}
+	}
+}
+
+renderer.keyInput.on("keypress", event => {
+	const name = event.name === "return" ? "enter" : event.name;
+	const alt = event.meta || event.option;
+	const text = !event.ctrl && !alt && !event.super && !event.hyper && event.sequence &&
+		!/[\p{Cc}\p{Cs}]/u.test(event.sequence) ? event.sequence : undefined;
+	model.key(name, text, { ctrl: event.ctrl, shift: event.shift, alt, meta: event.super });
+	draw();
+});
+const decode = new TextDecoder();
+renderer.keyInput.on("paste", event => { model.paste(decode.decode(event.bytes)); draw(); });
+renderer.on("resize", draw);
+
+let last = "";
+let readError = "";
+function readSnapshot() {
+	let fd: number | undefined;
+	try {
+		fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		const info = fstatSync(fd, { bigint: true });
+		const version = `${info.ino}:${info.mtimeNs}:${info.size}`;
+		if (last === version) return;
+		if (!info.isFile() || info.size > 1024n * 1024n) throw new Error("Invalid workspace snapshot size or type");
+		const snapshot = JSON.parse(readFileSync(fd, "utf8"));
+		last = version;
+		readError = "";
+		if (snapshot?.closed === true) finish();
+		else { model.receive(snapshot); draw(); }
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+		const message = error instanceof Error ? error.message : String(error);
+		if (message !== readError) { readError = message; model.report(message, true); draw(); }
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+const interval = setInterval(readSnapshot, 200);
+renderer.on("destroy", () => {
+	closing = true;
+	clearInterval(interval);
+	if (observer) observer.stdin.end();
+});
+if (mode === "observer") {
+	observer = Bun.spawn(command, { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+	const child = observer;
+	void Promise.all([child.exited, new Response(child.stderr).text()]).then(([code, error]) => {
+		if (!closing) {
+			readSnapshot(); // A departing agy marks its snapshot closed before exiting.
+			if (!closing) { model.report(clean(error, true) || `Workspace observer stopped (${code})`, true); draw(); }
+		}
+	});
+}
+readSnapshot();
+draw();
+await renderer.closed;

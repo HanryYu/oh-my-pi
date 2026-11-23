@@ -280,7 +280,7 @@ check(not denied.state().panel, "mismatched process identity cannot alter layout
 local restore = fixture(false)
 restore.update(); restore.request("select", "A:1")
 local before = restore.state()
-local saved = { v = 2, controller = "lua", ompPid = 101, session = "session", anchor = "main",
+local saved = { v = 2, controller = "lua", renderer = "opentui", ompPid = 101, session = "session", anchor = "main",
   sessionId = "chat", panel = before.panel, detail = before.detail, selected = "A:1", requestSeq = 1, hidden = false }
 saved.taskId = restore.source.taskId
 local recovered = Controller.new(restore.api, function() end, "/module", 303)
@@ -302,6 +302,18 @@ orphan.api.call("block.close", { block_id = osaved.panel })
 local recovery = Controller.new(orphan.api, function() end, "/module", 404)
 recovery:event { type = "source", root = "/private/root", source = clone(orphan.source), layout = osaved }
 check(not orphan.locate(osaved.detail) and orphan.locate("main"), "restart retires orphaned details without touching the conversation")
+local legacy = fixture(false)
+legacy.update(); legacy.request("select", "A:1")
+local previous = legacy.state()
+local previous_panel, previous_detail = previous.panel, previous.detail
+local migrated = Controller.new(legacy.api, function() end, "/module", 406)
+migrated:event { type = "source", root = "/private/root", source = clone(legacy.source), layout = {
+  v = 2, controller = "lua", ompPid = 101, session = "session", anchor = "main",
+  sessionId = "chat", panel = previous_panel, detail = previous_detail, requestSeq = 1, hidden = false } }
+migrated:tick(10)
+local new_panel = migrated.roots["/private/root"].panel
+check(new_panel and new_panel ~= previous_panel and not legacy.locate(previous_detail) and legacy.locate("main"),
+  "OpenTUI replaces only the validated legacy workspace panes")
 local handoff = fixture(false)
 handoff.source.display.width = 20
 handoff.update()

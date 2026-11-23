@@ -114,6 +114,7 @@ end
 function Controller:publish(state)
   local source = state.source
   self:write(state, "workspace.json", { v = 2, controller = "lua", pid = self.worker_pid,
+    renderer = "opentui",
     ompPid = source.pid, session = source.session, anchor = source.anchor,
     sessionId = source.sessionId, panel = state.panel, detail = state.detail,
     taskId = source.taskId,
@@ -164,8 +165,9 @@ function Controller:layout(program, state, label)
   end
   return self.api.layout.block { flavor = terminal .. ".shell", label = label,
     options = { shell = "none", cwd = state.source.main.cwd,
-      command = { self.rex_binary, "--autostart=false", "do", self.module .. "/lua/" .. program .. ".lua",
-        "root=" .. state.root, "module=" .. self.module } } }
+      command = { self.module .. "/tui-entry", program, state.root, "request",
+        "/usr/bin/python3", "-B", self.module .. "/worker.py", "request", "--root", state.root,
+        "--view", program == "panel" and "panel" or "preview" } } }
 end
 
 function Controller:disown(state, id)
@@ -244,6 +246,13 @@ function Controller:adopt(state, saved)
   local width = tonumber(saved.widthOverride)
   if width and width % 1 == 0 and width >= 15 and width <= 35 then state.width_override = width end
   state.hidden = saved.hidden == true
+  if saved.panel and saved.renderer ~= "opentui" and window_of(view, saved.panel) == owner then
+    for _, id in ipairs({ saved.panel, saved.detail or false, saved.preview or false }) do
+      if id and window_of(view, id) == owner then self:close_block(state, id) end
+    end
+    state.hidden = false
+    return true
+  end
   if saved.panel and window_of(view, saved.panel) == owner then
     state.panel, state.window = saved.panel, owner.window_id
     state.hidden = false
@@ -389,7 +398,7 @@ function Controller:preview(state, event)
   if state.preview and not window_of(view, state.preview) then
     state.preview, state.preview_layer, state.preview_kind = nil, nil, nil
   end
-  local program, label = task and "task" or "preview", task and "Task" or "Changes"
+  local program, label = task and "task" or "diff", task and "Task" or "Changes"
   if task then
     self:write(state, "task.json", { v = 1, task = event.task })
   else

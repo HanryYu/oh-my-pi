@@ -390,6 +390,13 @@ def frozen_dependencies(runtime, bun):
         environment["BUN_INSTALL_CACHE_DIR"] = str(private_directory(runtime.parent.parent / "dependency-cache"))
         # No scripts: prebuilt native installation is explicit and version checked.
         run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=environment, timeout=1800)
+        tui = source / RESOURCE / "tui"
+        if (tui / "main.ts").is_file():
+            run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=tui, env=environment, timeout=300)
+            # Verify the platform-native renderer, not just TypeScript resolution.
+            run([bun, "-e", 'import {createTestRenderer} from "@opentui/core/testing"; '
+                 'const {renderer} = await createTestRenderer({width: 30, height: 12}); '
+                 'renderer.destroy(); await renderer.closed'], cwd=tui, env=environment, timeout=30)
 
 
 def behavior_validation(runtime, bun, version):
@@ -698,6 +705,10 @@ def activate(prefix, runtime, locations, observer=True):
             (module_stage / "lua").mkdir(mode=0o700)
             for item in sorted((resource / "lua").glob("*.lua")):
                 shutil.copy2(safe_path(item), module_stage / "lua" / item.name)
+            panel = resource / "tui/main.ts"
+            if panel.is_file():
+                command = shlex.join([str(metadata["bun"]), str(panel)])
+                write_bytes(module_stage / "tui-entry", ('#!/bin/sh\nexec ' + command + ' "$@"\n').encode(), 0o700)
             original = config.read_bytes() if config.exists() else b""
             if module.exists() and (BEGIN not in original or not (module / "lua/init.lua").is_file()):
                 raise RexError("Refusing to replace an unmanaged Rex workspace directory: " + str(module))
