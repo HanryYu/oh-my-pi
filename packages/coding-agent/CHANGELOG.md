@@ -12,6 +12,10 @@
 - Selected scripts use private revision-checked project configuration shared across Git worktrees, with execution rooted in the current checkout and legacy commands retained for review.
 - Source-bound Rex path links open remote files read-only or directories in new terminal tabs on the originating host, while local paths retain system opening. A dedicated macOS URL receiver avoids model calls and leaves normal `file:` handling unchanged.
 
+### Changed
+
+- Rex Add script identifies the project's actual local workflow and prefers a single verified launcher for cooperating services instead of pinning generic commands for each package.
+
 ### Fixed
 
 - Subagents launched through eval retain their originating tool-call attribution.
