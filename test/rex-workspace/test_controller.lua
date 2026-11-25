@@ -405,6 +405,16 @@ local bottom = layout.before.split
 check(layout.direction == "horizontal" and layout.after.block_id == terminal.state().panel and
   bottom.direction == "vertical" and bottom.before.block_id == "main" and bottom.after.block_id == terminal_id and
   math.abs(bottom.ratio - 5 / 6) < 0.00001, "terminal takes one sixth below the conversation, not below the sidebar")
+local during_mount = terminal.state().terminal_settle_until - 1
+bottom.ratio = 0.501
+terminal.c:layout_changed("session", during_mount)
+check(math.abs(bottom.ratio - 5 / 6) < 0.00001, "repairs the app's equal split during mount")
+bottom.ratio = 0.7
+terminal.c:layout_changed("session", during_mount)
+check(bottom.ratio == 0.7, "respects a manual non-default height even during mount")
+bottom.ratio = 0.5
+terminal.c:layout_changed("session", during_mount + 2)
+check(bottom.ratio == 0.5, "allows a manual equal split after mount")
 terminal.request("open-terminal")
 check(terminal.state().project_terminal == terminal_id and #terminal.view.windows == 1,
   "opening the project terminal again reuses its pane")

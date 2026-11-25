@@ -17,7 +17,7 @@ Current Rex versions only export `REX_BLOCK`. The launcher verifies its current 
 
 The sidebar exposes a detected GUI editor, a reusable project terminal, Git changes, current-task subagents, selected scripts and listening servers. Select a script to inspect its command and current-worktree directory, then press Enter to run. Running scripts show their observed process state and log path; hiding the observer does not stop them or close the project terminal.
 
-**Terminal** opens in the same tab, below the conversation, at one sixth of its column's height. It starts in the conversation's current working directory. Selecting Terminal again focuses the same pane. Choose **Show OMP Workspace** in the Rex command palette to reopen the sidebar without a model request.
+**Terminal** opens in the same tab, below the conversation, at one sixth of its column's height. It starts in the conversation's current working directory. The workspace corrects Rex's equal-split reset during initial mounting and leaves later divider drags alone. Selecting Terminal again focuses the same pane. Choose **Show OMP Workspace** in the Rex command palette to reopen the sidebar without a model request.
 
 Rex OMP and the AGY Rex Workspace plugin share a Bun/OpenTUI sidebar. The panel uses the active Rex palette, right-aligns status and count metadata, and prioritizes action labels in narrow splits. `↑`/`↓` move focus, `Enter` opens the selection, and `q` hides only the sidebar.
 

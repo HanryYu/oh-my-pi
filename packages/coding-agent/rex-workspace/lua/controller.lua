@@ -2,6 +2,7 @@
 local Controller = {}
 Controller.__index = Controller
 local terminal = "com.superlogical.terminal"
+local terminal_ratio = 5 / 6
 local dir = debug.getinfo(1, "S").source:match("^@?(.*/)") or "./"
 local ui = dofile(dir .. "ui.lua")
 
@@ -82,10 +83,12 @@ function Controller:open_terminal(state)
   local view, anchor = self:valid_anchor(state)
   if not state.project_terminal or window_of(view, state.project_terminal) ~= anchor then
     local created = self:call("session.new_split", { session_id = state.source.session,
-      anchor_id = state.source.anchor, direction = "vertical", side = "after", ratio = 5 / 6, focus = false,
+      anchor_id = state.source.anchor, direction = "vertical", side = "after", ratio = terminal_ratio, focus = false,
       layout = self.api.layout.block { flavor = terminal .. ".shell", label = "Terminal",
         options = { cwd = state.source.main.cwd } } })
     state.project_terminal = created.block_ids[1]
+    -- The GUI may mount the terminal with its equal-split default.
+    state.terminal_settle_until = os.time() + 3
     self:disown(state, state.project_terminal)
   end
   self:foreground(state, ui.anchor_owner(anchor, state.source.anchor), anchor.window_id, state.project_terminal)
@@ -293,13 +296,20 @@ function Controller:apply_width(state)
   state.width_applied = state.width
 end
 
-function Controller:layout_changed(session)
+function Controller:layout_changed(session, now)
+  now = now or os.time()
   local view
   for _, state in pairs(self.roots) do
-    if state.source.session == session and state.panel and not state.hidden then
+    local panel = state.panel and not state.hidden and state.panel
+    local bottom = now < (state.terminal_settle_until or 0) and state.project_terminal
+    if state.source.session == session and (panel or bottom) then
       view = view or self:view(state)
-      if ui.sidebar_is_equal(view, state.source.anchor, state.panel) then
+      if panel and ui.split_is_equal(view, state.source.anchor, panel, "horizontal") then
         self:apply_width(state)
+      end
+      if bottom and ui.split_is_equal(view, state.source.anchor, bottom, "vertical") then
+        self:call("session.resize_pane", { session_id = session, direction = "vertical",
+          before_block_id = state.source.anchor, after_block_id = bottom, ratio = terminal_ratio })
       end
     end
   end
