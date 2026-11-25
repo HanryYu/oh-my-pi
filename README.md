@@ -19,13 +19,19 @@ The sidebar exposes a detected GUI editor, a reusable project terminal, Git chan
 
 **Terminal** opens in the same tab, below the conversation, at one sixth of its column's height. It starts in the conversation's current working directory. The workspace corrects Rex's equal-split reset during initial mounting and leaves later divider drags alone. Selecting Terminal again focuses the same pane. Choose **Show OMP Workspace** in the Rex command palette to reopen the sidebar without a model request.
 
-Rex OMP and the AGY Rex Workspace plugin share a Bun/OpenTUI sidebar. The panel uses the active Rex palette, right-aligns status and count metadata, and prioritizes action labels in narrow splits. `↑`/`↓` move focus, `Enter` opens the selection, and `q` hides only the sidebar.
+Rex OMP, Codex and the AGY Rex Workspace plugin share a Bun/OpenTUI sidebar. The panel uses the active Rex palette, right-aligns status and count metadata, and prioritizes action labels in narrow splits. `↑`/`↓` move focus, `Enter` opens the selection, and `q` hides only the sidebar.
 
 **Changes** opens a read-only unified diff. The file list appears when the pane is wide enough; `[`, `]` switch files at any width. Use `n`, `N` to jump between hunks, or `Esc` to close. Old and new line numbers share a gutter, and long lines wrap without repeating their numbers. The preview compares tracked changes to `HEAD` (or the empty tree before the first commit); untracked files are listed without reading their contents.
 
 **Add script** asks the current OMP session's AI to inspect actual project configuration and script contents, adjust invocations, and save selected commands. New entries can be appended without replacing existing ones; the list scrolls when it exceeds the sidebar height. Static discovery from package/launch/Make/Just configuration and project script directories supplies candidates, not automatic sidebar entries. The bundled [`rex-omp-workspace` skill](packages/coding-agent/rex-workspace/skills/rex-omp-workspace/SKILL.md) documents the `scripts discover`, `list` and revision-checked `set` interface. Discovery and saving never execute scripts.
 
 Private project configuration is shared by every Git worktree through the canonical common-directory identity. Selected commands run relative to the current checkout; concurrent updates are rejected instead of silently overwriting another worktree. Old private commands remain review candidates. Script changes invalidate pending execution IDs.
+
+### Codex in Rex
+
+Run `rex-codex` or `rex-codex -C /path/to/checkout` in a Rex terminal. It keeps the native Codex TUI, account and model, opens the shared project sidebar, and does not rename the tab or make a model request. **Show Codex Workspace** reopens the sidebar for that conversation. `REX_WORKSPACE_WIDTH` works the same as in OMP.
+
+Codex gets Changes, Terminal, editor, selected scripts, task logs and listening services. It does not use the OMP transcript reader or its AI **Add script** button. To configure scripts in Codex, use the [Rex Codex workspace skill](packages/coding-agent/rex-workspace/codex-skill/SKILL.md). The installer stages it with the Rex workspace; link the installed `rex-agent-workspace/codex-skill` directory into your Codex skills directory to enable it.
 
 Only the explicit AI selection request consumes model tokens; layout, agents, Git and server observation do not call a model. Busy sessions queue selection after their current task. Start a new `rex-omp` conversation after updating to enable this native action; existing conversations are not patched in place. The sidebar reapplies its width after the GUI mounts new observer panes, without continuously overriding later manual resizing. This does not implement Claude Desktop's embedded browser, automatic verification or `autoPort`.
 

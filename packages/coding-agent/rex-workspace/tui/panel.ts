@@ -209,7 +209,7 @@ export class Panel {
 				add("Selecting scripts…", "muted", "curate-scripts");
 			} else if (data(s.capabilities).scriptCuration === true) {
 				add("Add script", "accent", "curate-scripts", { type: "curate-scripts" });
-			} else {
+			} else if (s.provider !== "codex") {
 				wrap("Start a new OMP session to add scripts", this.width).forEach((line, i) => add(line, "muted", `curate-scripts:${i}`));
 			}
 			if (curation.phase === "error" && typeof curation.error === "string") {

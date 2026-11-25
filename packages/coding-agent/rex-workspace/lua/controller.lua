@@ -57,6 +57,7 @@ function Controller:view(state)
 end
 
 function Controller:sync_label(state)
+  if state.source.provider == "codex" then return end
   if not state.window or state.custom_label then return end
   local label = window_label(state)
   if label == state.window_label then return end
@@ -130,7 +131,7 @@ function Controller:publish(state)
   self:write(state, "view.json", { v = 1, root = state.root, main = source.main,
     sessionFile = source.sessionFile, ompExecutable = source.ompExecutable, taskId = source.taskId,
     agentDir = source.agentDir,
-    capabilities = source.capabilities or {}, scriptCuration = source.scriptCuration,
+    provider = source.provider, capabilities = source.capabilities or {}, scriptCuration = source.scriptCuration,
     diagnostics = source.diagnostics or {},
     project = state.project or {}, agents = source.agents or {}, selected = state.selected,
     notice = state.notice, noticeError = state.notice_error, closed = state.hidden or self.stopping })
@@ -156,7 +157,7 @@ function Controller:valid_anchor(state)
       return view, window
     end
   end
-  error("The anchor pane does not belong to this OMP process; no layout was changed", 0)
+  error("The anchor pane does not belong to this conversation; no layout was changed", 0)
 end
 
 function Controller:layout(program, state, label)
@@ -332,7 +333,7 @@ function Controller:show(state)
   end
   local source = state.source
   local moved, owner = false, ui.anchor_owner(window, source.anchor)
-  if #neighbors > 1 then
+  if #neighbors > 1 and source.provider ~= "codex" then
     local label = window_label(state)
     local created = self:call("session.new_window", { session_id = source.session,
       window_label = label, focus = false, layout = self:layout("panel", state, "Workspace") })

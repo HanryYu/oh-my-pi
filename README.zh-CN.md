@@ -21,6 +21,12 @@ rex-omp
 
 只有主动请求 AI 筛选会消耗模型 token；布局、agent、Git 和服务观察不调用模型。忙碌会话会把筛选排在当前任务之后。更新后需新开 `rex-omp` 对话启用原生 AI 入口，不向旧会话注入补丁。面板在 GUI 挂载后再次校正比例，不持续抢回用户后续手动拖动的宽度；不冒充 Claude Desktop 的内嵌浏览器、自动验证或 `autoPort`。
 
+### 在 Rex 中使用 Codex
+
+在 Rex 终端运行 `rex-codex`，或用 `rex-codex -C /path/to/checkout` 进入指定项目或现有 worktree。原生 Codex 对话、账号和模型不变；启动时打开同一套 Bun/OpenTUI 侧栏，不改标签名、不发起模型请求。用 Rex 命令面板的 **Show Codex Workspace** 可重新打开，`REX_WORKSPACE_WIDTH` 与 OMP 通用。
+
+Codex 侧栏提供 Changes、Terminal、编辑器、精选脚本、任务日志和监听服务，不接管 Codex 的子 agent。配置脚本时使用 [Rex Codex workspace skill](packages/coding-agent/rex-workspace/codex-skill/SKILL.md)，而非 OMP 专用的 **Add script** 按钮。
+
 安装需要 macOS、Python 3.9+、Git、Rex、`lsof` 及 Xcode Command Line Tools（`xcrun swiftc`）。安装器准备私有 Bun 与匹配的官方 native binding，不替换 Homebrew 的 `omp`、升级全局 Bun 或修改账号、输入框、主题及全局 OMP 设置。fork 加载扩展时会排除已退役的 `rex-subagent-viewer`，但保留其文件给官方版及配置同步的其他机器使用。
 
 新 Rex 会话的路径链接携带来源 session 和 pane，不再假设 `file://` 指向本机。轻量 macOS 后台接收器只处理 `rex-omp-file:`，Lua 在已登记的 Rex 主机中定位来源：远端文件在新标签页用 Vim 只读查看，远端目录进入交互式 login shell；本机路径保持系统原有打开方式。不在本机创建远端文件副本，不调用模型；只向来源 pane 的所属客户端选页，尊重 Remote Control 权限。

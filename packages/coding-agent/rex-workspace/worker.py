@@ -27,7 +27,7 @@ import uuid
 from project import ProjectError, ProjectState
 
 FRAME_LIMIT = 1024 * 1024
-PUBLISH_NAMES = frozenset(("view.json", "workspace.json", "preview.json", "task.json", "curation-request.json"))
+PUBLISH_NAMES = frozenset(("root.json", "view.json", "workspace.json", "preview.json", "task.json", "curation-request.json"))
 ROOT_PATTERN = re.compile(r"rsv-(\d+)-(\d+)-([a-f0-9]{10})\Z")
 
 
@@ -132,7 +132,12 @@ def validate_source(root, live=True):
             raise ValueError("invalid source " + field)
     if digest(source["anchor"])[:10] != match[3]:
         raise ValueError("root anchor identity mismatch")
-    for field in ("sessionFile", "ompExecutable"):
+    provider = source.get("provider", "omp")
+    if provider not in ("omp", "codex"):
+        raise ValueError("unknown workspace provider")
+    if provider == "codex" and (source.get("agents") != [] or source.get("capabilities")):
+        raise ValueError("Codex does not publish OMP subagents or capabilities")
+    for field in (("ompExecutable", "sessionFile") if provider == "omp" else ("ompExecutable",)):
         value = source.get(field)
         if not isinstance(value, str) or not os.path.isabs(value) or "\0" in value:
             raise ValueError("source " + field + " must be absolute")
@@ -502,6 +507,8 @@ class Watcher:
             return
         if self.shutdown_at is not None and kind not in ("publish", "forget"):
             raise ValueError("watcher is shutting down")
+        if kind == "publish" and command.get("name") == "root.json":
+            raise ValueError("source snapshots belong to the conversation")
         entry = self.root_entry(command.get("root"), active=kind not in ("publish", "forget"))
         root = str(entry["root"])
         if kind == "publish":
@@ -510,6 +517,10 @@ class Watcher:
             self.retire_project(entry)
             if not entry["active"]:
                 self.roots.pop(root, None)
+                source = entry["source"]
+                if source.get("provider") == "codex" and not alive(source["pid"]):
+                    # Keep the project directory and any detached script logs.
+                    (entry["root"] / "root.json").unlink(missing_ok=True)
                 os.close(entry["lock_fd"])
         elif kind == "observe":
             if entry["project"] is None:
@@ -599,6 +610,8 @@ class Watcher:
             matches = []
             for key, entry in self.roots.items():
                 if not entry["active"] or entry["source"]["session"] != session:
+                    continue
+                if message.get("provider") and entry["source"].get("provider", "omp") != message["provider"]:
                     continue
                 blocks = [entry["source"]["anchor"]]
                 try:
@@ -820,6 +833,7 @@ def main(argv=None):
     command.add_argument("--module", default=str(Path(__file__).resolve().parent))
     command.add_argument("--session")
     command.add_argument("--anchor")
+    command.add_argument("--provider", choices=("omp", "codex"))
     command.add_argument("--view", choices=("panel", "detail", "preview"), required=True)
     command = commands.add_parser("scripts", help="Inspect candidates or replace curated commands without executing them")
     command.add_argument("--cwd", required=True)
@@ -873,6 +887,8 @@ def main(argv=None):
             if not args.session or not args.anchor:
                 raise ValueError("root or session and anchor required")
             envelope.update(session=args.session, anchor=args.anchor)
+            if args.provider:
+                envelope["provider"] = args.provider
             path = state_directory(args.module, create=False) / "control.sock"
         connect_request(path, envelope)
         return 0

@@ -11,13 +11,13 @@ return function(options)
     local rex_binary = os.getenv("REX_WORKSPACE_REX") or options.rex or "rex"
     local worker = module .. "/worker.py"
 
-    local function request(ctx, action)
+    local function request(ctx, action, provider, name)
         if not ctx.session_id or not ctx.block_id then
-            error("Focus an OMP pane first.", 0)
+            error("Focus a " .. name .. " workspace pane first.", 0)
         end
         local result, err = rex.exec({
             python, worker, "request", "--session", ctx.session_id,
-            "--anchor", ctx.block_id, "--view", "panel",
+            "--anchor", ctx.block_id, "--view", "panel", "--provider", provider,
         }, {stdin = rex.json.encode({type = action}), timeout = 3})
         if not result or not result.ok then
             error(err or (result and result.stderr) or "Workspace request failed", 0)
@@ -25,18 +25,18 @@ return function(options)
         return {action = action}
     end
 
-    rex.action({
-        name = "workspace_show",
-        title = "Show OMP Workspace",
-        category = "OMP",
-        run = function(ctx) return request(ctx, "show") end,
-    })
-    rex.action({
-        name = "workspace_hide",
-        title = "Hide OMP Workspace",
-        category = "OMP",
-        run = function(ctx) return request(ctx, "hide") end,
-    })
+    for _, agent in ipairs({ { "omp", "OMP", "workspace" }, { "codex", "Codex", "codex_workspace" } }) do
+        local provider, name, prefix = agent[1], agent[2], agent[3]
+        for _, action in ipairs({ "show", "hide" }) do
+            local verb = action == "show" and "Show" or "Hide"
+            rex.action({
+                name = prefix .. "_" .. action,
+                title = verb .. " " .. name .. " Workspace",
+                category = name,
+                run = function(ctx) return request(ctx, action, provider, name) end,
+            })
+        end
+    end
 
     -- The worker launches the all-session watcher under its singleton lock.
     -- A detached launcher survives the return from this configuration load.

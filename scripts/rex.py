@@ -41,6 +41,7 @@ MANIFEST = RESOURCE / "runtime.json"
 MODULE = "rex-agent-workspace"
 MARKER = "# Managed by rex-omp fork\n"
 OLD_MARKER = "# Managed by rex-agent-workspace\n"
+CODEX_MARKER = "# Managed by rex-omp: Codex workspace\n"
 BEGIN = b"\n-- BEGIN rex-agent-workspace (managed)\n"
 END = b"-- END rex-agent-workspace (managed)\n"
 VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
@@ -682,6 +683,7 @@ def activate(prefix, runtime, locations, observer=True):
         module = safe_path(rex_dir / MODULE)
         config = safe_path(rex_dir / "init.lua")
         launcher = safe_path(bin_dir / "rex-omp")
+        codex_launcher = safe_path(bin_dir / "rex-codex")
         check_launcher(launcher, prefix)
         app = safe_path(prefix / LINK_APP)
         check_link_app(app, prefix)
@@ -700,6 +702,13 @@ def activate(prefix, runtime, locations, observer=True):
             stages.append(module_stage)
             resource = runtime / "source" / RESOURCE
             resource_names = ("worker.py", "project.py", "path_links.py", "path_opener.py") if handler else ("worker.py", "project.py")
+            codex_bridge = resource / "codex_bridge.py"
+            if codex_bridge.is_file():
+                resource_names += ("codex_bridge.py",)
+                for folder in ("codex-skill", "skills/rex-omp-workspace"):
+                    destination = module_stage / folder / "SKILL.md"
+                    destination.parent.mkdir(mode=0o700, parents=True)
+                    shutil.copy2(safe_path(resource / folder / "SKILL.md"), destination)
             for name in resource_names:
                 shutil.copy2(safe_path(resource / name), module_stage / name)
             (module_stage / "lua").mkdir(mode=0o700)
@@ -729,6 +738,19 @@ def activate(prefix, runtime, locations, observer=True):
                           (config, config_stage, rex_backups / ("init.lua-" + stamp)),
                           (launcher, launch_stage, command_backups / ("rex-omp-" + stamp)),
                           (prefix / "active.json", state_stage, state_backups / ("active-" + stamp + ".json"))))
+            managed_codex = codex_launcher.is_file() and codex_launcher.read_bytes().startswith(
+                ("#!/bin/sh\n" + CODEX_MARKER).encode())
+            codex_stage = None
+            if codex_bridge.is_file():
+                if codex_launcher.exists() and not managed_codex:
+                    raise RexError("Refusing to overwrite an unrelated rex-codex command: " + str(codex_launcher))
+                codex_stage = command_backups / (".staging-codex-" + stamp)
+                stages.append(codex_stage)
+                command = shlex.join([sys.executable, "-B", str(module / codex_bridge.name),
+                                      locations["rexBinary"], str(runtime / "rex-omp"), locations["agentDir"]])
+                write_bytes(codex_stage, ('#!/bin/sh\n' + CODEX_MARKER + 'exec ' + command + ' "$@"\n').encode(), 0o700)
+            if codex_stage is not None or managed_codex:
+                plans.append((codex_launcher, codex_stage, command_backups / ("rex-codex-" + stamp)))
             if handler:
                 app_stage = Path(tempfile.mkdtemp(prefix=".staging-links-", dir=state_backups))
                 stages.append(app_stage)
