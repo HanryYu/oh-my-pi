@@ -198,7 +198,7 @@ export class Panel {
 		}
 		const tasks = records(project.tasks ?? project.scripts).filter((task) => typeof task.id === "string" && (project.tasks !== undefined && project.tasks !== null || task.state === "running"));
 		const taskIds = new Set(tasks.map((task) => task.id));
-		const scripts = records(project.scripts).filter((script) => typeof script.id === "string" && !taskIds.has(script.id)).slice(0, 6);
+		const scripts = records(project.scripts).filter((script) => typeof script.id === "string" && !taskIds.has(script.id));
 		if (group("scripts", "Scripts", scripts.length || undefined)) {
 			for (const script of scripts) {
 				const id = script.id as string;

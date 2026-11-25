@@ -90,6 +90,21 @@ test("pending and stale run confirmation never execute; Running opens details", 
 	expect(f.lines().join("\n")).not.toContain("Running ·");
 });
 
+test("scrolls to and runs the seventh selected script", () => {
+	const f = fixture(36, 14);
+	f.snapshot.project.scripts = Array.from({ length: 7 }, (_, i) => ({
+		...f.snapshot.project.scripts[0], id: `script-${i + 1}`, label: `Workflow ${i + 1}`,
+	}));
+	f.refresh();
+	expect(f.lines().join("\n")).not.toContain("Run Workflow 7");
+	for (let i = 0; i < 25 && !f.lines().join("\n").includes("Run Workflow 7"); i++) {
+		f.panel.key("down");
+	}
+	f.click("Run Workflow 7");
+	f.panel.key("enter");
+	expect(f.sent).toEqual([{ type: "run-script", id: "script-7" }]);
+});
+
 test("commit requires explicit nonempty submission; bracketed paste does not submit", () => {
 	const f = fixture();
 	f.click("Commit staged"); f.panel.key("enter");

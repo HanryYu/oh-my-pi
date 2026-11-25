@@ -13,7 +13,7 @@ return function(options)
 
     local function request(ctx, action)
         if not ctx.session_id or not ctx.block_id then
-            error("No focused workspace pane", 0)
+            error("Focus an OMP pane first.", 0)
         end
         local result, err = rex.exec({
             python, worker, "request", "--session", ctx.session_id,
@@ -27,13 +27,13 @@ return function(options)
 
     rex.action({
         name = "workspace_show",
-        title = "Show Workspace",
+        title = "Show OMP Workspace",
         category = "OMP",
         run = function(ctx) return request(ctx, "show") end,
     })
     rex.action({
         name = "workspace_hide",
-        title = "Hide Workspace",
+        title = "Hide OMP Workspace",
         category = "OMP",
         run = function(ctx) return request(ctx, "hide") end,
     })

@@ -80,16 +80,15 @@ end
 function Controller:open_terminal(state)
   if state.hidden or not state.panel then error("The workspace panel is closed", 0) end
   local view, anchor = self:valid_anchor(state)
-  local window = state.project_terminal and window_of(view, state.project_terminal)
-  if not window then
-    local created = self:call("session.new_window", { session_id = state.source.session,
-      window_label = ui.clip(window_label(state), 52) .. " · Terminal", focus = false,
+  if not state.project_terminal or window_of(view, state.project_terminal) ~= anchor then
+    local created = self:call("session.new_split", { session_id = state.source.session,
+      anchor_id = state.source.anchor, direction = "vertical", side = "after", ratio = 5 / 6, focus = false,
       layout = self.api.layout.block { flavor = terminal .. ".shell", label = "Terminal",
         options = { cwd = state.source.main.cwd } } })
-    state.project_terminal, window = created.block_ids[1], { window_id = created.window_id }
+    state.project_terminal = created.block_ids[1]
     self:disown(state, state.project_terminal)
   end
-  self:foreground(state, ui.anchor_owner(anchor, state.source.anchor), window.window_id, state.project_terminal)
+  self:foreground(state, ui.anchor_owner(anchor, state.source.anchor), anchor.window_id, state.project_terminal)
   self:publish(state)
 end
 
@@ -242,7 +241,7 @@ function Controller:adopt(state, saved)
   state.validated = true
   state.request_seq = tonumber(saved.requestSeq) or -1
   state.window_label, state.custom_label = saved.windowLabel, saved.customLabel == true
-  state.project_terminal = saved.terminal and window_of(view, saved.terminal) and saved.terminal or nil
+  state.project_terminal = saved.terminal and window_of(view, saved.terminal) == owner and saved.terminal or nil
   local width = tonumber(saved.widthOverride)
   if width and width % 1 == 0 and width >= 15 and width <= 35 then state.width_override = width end
   state.hidden = saved.hidden == true

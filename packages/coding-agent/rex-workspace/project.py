@@ -333,7 +333,7 @@ class ProjectState:
         data = self._read_json(self.config)
         if (not isinstance(data, dict) or data.get("v") != 2 or data.get("project") != self.project_key
                 or type(data.get("revision")) is not int or data["revision"] < 0
-                or not isinstance(data.get("scripts"), list) or len(data["scripts"]) > 6):
+                or not isinstance(data.get("scripts"), list)):
             raise ProjectError("项目精选命令配置格式无效: " + str(self.config))
         return data
 
@@ -807,8 +807,8 @@ class ProjectState:
         return self._snapshot(include_candidates=True)
 
     def set_scripts(self, rows, expected_revision):
-        if not isinstance(rows, list) or len(rows) > 6:
-            raise ProjectError("精选命令必须为数组，最多 6 项")
+        if not isinstance(rows, list):
+            raise ProjectError("精选命令必须为数组")
         if type(expected_revision) is not int or expected_revision < 0:
             raise ProjectError("expected_revision 必须为非负整数")
         with self._lock:

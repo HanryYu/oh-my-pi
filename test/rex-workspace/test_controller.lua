@@ -398,12 +398,16 @@ terminal.update()
 terminal.request("open-terminal")
 local terminal_id = terminal.state().project_terminal
 local terminal_window = terminal.locate(terminal_id)
-check(terminal_id and terminal_window and terminal_window.window_id == terminal.client.window_id,
-  "project terminal opens in the owning app's selected tab")
-local window_count = #terminal.view.windows
+check(terminal_id and terminal_window == terminal.view.windows[1] and #terminal.view.windows == 1
+  and terminal_window.focused_block_id == terminal_id, "project terminal focuses without opening a new tab")
+local layout = terminal_window.layers[1].layout.split
+local bottom = layout.before.split
+check(layout.direction == "horizontal" and layout.after.block_id == terminal.state().panel and
+  bottom.direction == "vertical" and bottom.before.block_id == "main" and bottom.after.block_id == terminal_id and
+  math.abs(bottom.ratio - 5 / 6) < 0.00001, "terminal takes one sixth below the conversation, not below the sidebar")
 terminal.request("open-terminal")
-check(terminal.state().project_terminal == terminal_id and #terminal.view.windows == window_count,
-  "opening the project terminal again reuses its live tab")
+check(terminal.state().project_terminal == terminal_id and #terminal.view.windows == 1,
+  "opening the project terminal again reuses its pane")
 terminal.request("hide")
 check(terminal.locate(terminal_id) and terminal.locate("main"), "hiding the observer preserves the project terminal and conversation")
 terminal.c:gone("/private/root")

@@ -180,6 +180,21 @@ class ProjectTests(unittest.TestCase):
             "v": 2, "project": saved["project"]["key"], "revision": 1,
             "scripts": [{"name": "Print", "command": "printf '%s' \"$OMP_CONFIG_SYNC\"", "cwd": "."}]})
 
+    def test_append_selected_script_without_replacing_the_first_six(self):
+        original = [{"name": f"Workflow {i}", "command": f"printf %s {i}"} for i in range(1, 7)]
+        saved = self.state.set_scripts(original, 0)
+        appended = {"name": "Build local plugin", "command": "printf %s local-plugin"}
+        self.state.set_scripts([*original, appended], saved["project"]["revision"])
+
+        reopened = self.observer(self.repo)
+        scripts = reopened.script_snapshot()["scripts"]
+        self.assertEqual([(row["label"], row["command"]) for row in scripts[:6]],
+                         [(row["name"], row["command"]) for row in original])
+        self.assertEqual(scripts[6]["label"], appended["name"])
+        reopened.run_script(scripts[6]["id"])
+        reopened._children[-1].wait(timeout=5)
+        self.assertEqual(next(reopened.state_dir.glob("script-*.log")).read_text(), "local-plugin")
+
     def test_candidates_never_automatically_enter_panel_or_run(self):
         (self.repo / "package.json").write_text('{"scripts":{"build":"true","dev":"true"}}')
         (self.repo / "compile.sh").write_text("touch should-not-exist\n")

@@ -15,6 +15,8 @@ Workspace tab selection changes the owning Rex client's selected tab only. Do no
 
 Show and hide the sidebar with the workspace request interface below. Neither action should stop development services. Do not close service panes, kill processes, or restart Rex to hide or refresh the sidebar. Installation updates must also leave existing services alone.
 
+In Rex's command palette, choose **Show OMP Workspace** from the OMP conversation. This opens the sidebar without sending a prompt to OMP.
+
 The workspace observer does not need model calls. Do not add a model loop or repeatedly capture screens to keep agents, project status, or service information current. Inspect only what the user's task needs.
 
 **Add script** explicitly asks this OMP session's AI to inspect and curate commands. It consumes tokens only for that user-requested work; it does not create another conversation or enable background AI polling. Busy sessions queue the request after their current task. Older running OMP sessions need a new `rex-omp` conversation for this native action.
@@ -27,7 +29,7 @@ Start from the current task and the project's own docs and configuration. Trace 
 
 Pin the complete local workflow ahead of its individual steps. Prefer the existing package, Make, Just, launch, or orchestration entry point. If a verified multi-component workflow has no adequate launcher, Add script may create one small repo-owned script composing the existing commands. Use their real working directories, keep the process lifecycle attached to the launcher, and propagate failures and shutdown. Do not duplicate build logic, invent missing configuration, or edit unrelated code. If a dependency or safe mode cannot be established, report the gap rather than wiring an unsafe fallback.
 
-Keep only distinct, useful workflows and preserve existing entries that still earn a slot. Use short names that describe the outcome. Six is a ceiling, not a target. Reading files or syntax-checking a new launcher is allowed; never run service, build, install, or test commands just to curate the sidebar.
+Keep useful existing workflows and append newly requested commands without replacing unrelated entries. Use short names that describe the outcome. Reading files or syntax-checking a new launcher is allowed; never run service, build, install, or test commands just to curate the sidebar.
 
 Candidate discovery follows file additions/removals and content/interpreter changes invalidate old execution IDs. It does not automatically pin new files. Legacy private commands remain available as review candidates, not automatic sidebar selections. A file entry does not establish that its arguments, credentials or interactive input are optional.
 
@@ -102,7 +104,7 @@ printf '%s\n' '{"type":"open-terminal"}' |
     --anchor "$REX_BLOCK" --view panel
 ```
 
-For a detected GUI editor, use `{"type":"open-editor"}` through the same request interface. A project terminal is reused and selected inside Rex; hiding the sidebar does not close it.
+The terminal opens below the conversation, occupies one sixth of its column, and starts in the conversation's working directory. Selecting Terminal again focuses the existing pane; hiding the sidebar does not close it. For a detected GUI editor, use `{"type":"open-editor"}` through the same request interface.
 
 To set the sidebar width on an existing conversation, send `{"type":"set-width","width":20}` through the same request interface. Width is an integer percentage from 15 to 35. This saves a workspace override, applies the actual Rex split, and survives observer restart without restarting the conversation or its agents. On a native layout event, the controller corrects a managed border that Rex reset to about 50/50. Other manually dragged widths are left alone; an explicit show restores the configured width.
 
