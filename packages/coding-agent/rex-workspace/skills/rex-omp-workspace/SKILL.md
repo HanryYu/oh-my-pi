@@ -9,7 +9,7 @@ Read `skill://rex` first and follow its installed-CLI guidance. Use that skill f
 
 ## Keep the native workspace
 
-OpenTUI renders the project sidebar, Git diff and task-log panes, inheriting the Rex terminal theme. Lua still owns Rex placement and focus. The left pane stays the native OMP conversation. The right sidebar defaults to 20% of the tab and shows project information and agents belonging to the current user task. The lower-right agent detail still uses the native read-only OMP renderer.
+Rust/Ratatui renders the resident project sidebar. Git diff and task-log panes still use Bun/OpenTUI on demand. Both inherit the Rex terminal theme. The installed `tui-entry` dispatches only `panel` to Rust, preserving the same arguments and workspace request protocol for OMP, Codex and AGY. Cargo is needed only to build the panel during installation or updates, not to run it; older retained runtimes keep their Bun-only entry. Lua still owns Rex placement and focus. The left pane stays the native OMP conversation. The right sidebar defaults to 20% of the tab and shows project information and agents belonging to the current user task. The lower-right agent detail still uses the native read-only OMP renderer.
 
 Workspace tab selection changes the owning Rex client's selected tab only. Do not activate the macOS application, broadcast selection to other clients, or change Remote Control permissions. Show client errors instead of bypassing them.
 

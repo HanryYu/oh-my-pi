@@ -1,4 +1,4 @@
-import type { Row, Style } from "./panel";
+import type { Row, Style } from "./types";
 import { clean, fit, wrap } from "./text";
 
 type DetailSnapshot = { task?: Record<string, unknown> };

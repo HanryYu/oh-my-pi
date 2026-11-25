@@ -117,7 +117,7 @@ end
 function Controller:publish(state)
   local source = state.source
   self:write(state, "workspace.json", { v = 2, controller = "lua", pid = self.worker_pid,
-    renderer = "opentui",
+    renderer = "ratatui",
     ompPid = source.pid, session = source.session, anchor = source.anchor,
     sessionId = source.sessionId, panel = state.panel, detail = state.detail,
     taskId = source.taskId,
@@ -253,7 +253,7 @@ function Controller:adopt(state, saved)
   local width = tonumber(saved.widthOverride)
   if width and width % 1 == 0 and width >= 15 and width <= 35 then state.width_override = width end
   state.hidden = saved.hidden == true
-  if saved.panel and saved.renderer ~= "opentui" and window_of(view, saved.panel) == owner then
+  if saved.panel and saved.renderer ~= "ratatui" and window_of(view, saved.panel) == owner then
     for _, id in ipairs({ saved.panel, saved.detail or false, saved.preview or false }) do
       if id and window_of(view, id) == owner then self:close_block(state, id) end
     end

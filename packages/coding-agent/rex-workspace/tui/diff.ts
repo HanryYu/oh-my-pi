@@ -1,5 +1,5 @@
 import { type DiffFile, parseDiff } from "./diff-content";
-import type { Row, Style } from "./panel";
+import type { Row, Style } from "./types";
 import { clean, fit, wrap } from "./text";
 
 type Span = NonNullable<Row["spans"]>[number];

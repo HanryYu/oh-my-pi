@@ -280,7 +280,7 @@ check(not denied.state().panel, "mismatched process identity cannot alter layout
 local restore = fixture(false)
 restore.update(); restore.request("select", "A:1")
 local before = restore.state()
-local saved = { v = 2, controller = "lua", renderer = "opentui", ompPid = 101, session = "session", anchor = "main",
+local saved = { v = 2, controller = "lua", renderer = "ratatui", ompPid = 101, session = "session", anchor = "main",
   sessionId = "chat", panel = before.panel, detail = before.detail, selected = "A:1", requestSeq = 1, hidden = false }
 saved.taskId = restore.source.taskId
 local recovered = Controller.new(restore.api, function() end, "/module", 303)

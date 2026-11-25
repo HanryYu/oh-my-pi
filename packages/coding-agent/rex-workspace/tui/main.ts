@@ -4,14 +4,14 @@ import { closeSync, constants, type FSWatcher, fstatSync, openSync, readFileSync
 import { join } from "node:path";
 import { Detail } from "./detail";
 import { Diff } from "./diff";
-import { type Action, Panel, type Style } from "./panel";
+import type { Action, Style } from "./types";
 import { clean } from "./text";
 
 const [kind, directory, mode, ...command] = Bun.argv.slice(2);
-if ((kind !== "panel" && kind !== "diff" && kind !== "task") || !directory?.startsWith("/") ||
+if ((kind !== "diff" && kind !== "task") || !directory?.startsWith("/") ||
 	(mode !== undefined && mode !== "request" && mode !== "observer") ||
-	(mode !== undefined && !command[0]?.startsWith("/")) || (kind === "panel" && !mode)) {
-	throw new Error("Usage: tui-entry panel|diff|task /snapshot/root [request|observer /command …]");
+	(mode !== undefined && !command[0]?.startsWith("/"))) {
+	throw new Error("Usage: tui-entry diff|task /snapshot/root [request|observer /command …]");
 }
 
 // Foreground roles follow the active Rex theme; diff surfaces tint that same background.
@@ -28,7 +28,7 @@ const renderer = await createCliRenderer({
 	consoleMode: "disabled", openConsoleOnError: false, exitOnCtrlC: false,
 	useKittyKeyboard: null, useMouse: true, enableMouseMovement: false,
 });
-const snapshotName = kind === "panel" ? "view.json" : kind === "diff" ? "preview.json" : "task.json";
+const snapshotName = kind === "diff" ? "preview.json" : "task.json";
 const source = join(directory, snapshotName);
 let closing = false;
 let queue = Promise.resolve();
@@ -42,8 +42,8 @@ function finish() {
 
 function send(action: Action) {
 	if (closing) return;
-	const exit = action.type === "hide" || action.type === "close-preview";
-	if (!mode || (exit && mode === "observer" && action.type === "hide")) {
+	const exit = action.type === "close-preview";
+	if (!mode) {
 		if (exit) finish();
 		return;
 	}
@@ -71,7 +71,7 @@ function send(action: Action) {
 }
 
 const closePreview = () => send({ type: "close-preview" });
-const model = kind === "panel" ? new Panel(send) : kind === "diff" ? new Diff(closePreview) : new Detail(closePreview);
+const model = kind === "diff" ? new Diff(closePreview) : new Detail(closePreview);
 const screen = new BoxRenderable(renderer, {
 	width: "100%", height: "100%", flexDirection: "column", overflow: "hidden",
 	onMouseDown(event) { if (event.button === 0) { model.mouse("down", event.x, event.y); draw(); } },

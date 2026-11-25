@@ -441,6 +441,44 @@ def compile_link_handler(runtime):
     return {"path": executable.name, "sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
 
 
+def compile_native_panel(runtime):
+    source = runtime / "source" / RESOURCE / "native-panel"
+    cargo_manifest = safe_path(source / "Cargo.toml")
+    if not cargo_manifest.is_file():
+        return None  # Older candidates retain their Bun panel.
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        cargo = next((str(path) for path in (Path.home() / ".cargo/bin/cargo", Path("/opt/homebrew/bin/cargo"))
+                      if path.is_file() and os.access(path, os.X_OK)), None)
+    if cargo is None:
+        raise RexError("Building the Rex workspace panel requires Cargo (PATH, ~/.cargo/bin/cargo or /opt/homebrew/bin/cargo)")
+    executable = runtime / "rex-workspace-panel"
+    with tempfile.TemporaryDirectory(prefix=".native-panel-build-", dir=runtime) as temporary:
+        target = Path(temporary)
+        run([cargo, "build", "--release", "--locked", "--manifest-path", cargo_manifest,
+             "--target-dir", target], cwd=runtime, timeout=1800)
+        built = target / "release/rex-workspace-panel"
+        if not built.is_file() or not os.access(built, os.X_OK):
+            raise RexError("Rust workspace panel was not produced")
+        shutil.copy2(built, executable)
+    executable.chmod(0o700)
+    run([executable, "--help"], timeout=30)
+    return {"path": executable.name, "sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
+
+
+def native_panel(runtime, metadata):
+    proof = metadata.get("nativePanel")
+    if proof is None:
+        return None  # Retained runtimes predating the Rust panel keep their Bun entry.
+    if not isinstance(proof, dict) or proof.get("path") != "rex-workspace-panel":
+        raise RexError("Invalid native panel metadata")
+    executable = safe_path(runtime / proof["path"])
+    if (not executable.is_file() or not os.access(executable, os.X_OK)
+            or hashlib.sha256(executable.read_bytes()).hexdigest() != proof.get("sha256")):
+        raise RexError("Native workspace panel failed integrity validation")
+    return executable
+
+
 def link_handler(runtime, metadata):
     proof = metadata.get("pathLinkHandler")
     if proof is None:
@@ -509,6 +547,7 @@ def prepare_candidate(prefix, origin, bun=None, upstream=UPSTREAM, upstream_vers
         official = integrate_upstream(source, upstream, tag, base["commit"])
         private_bun = bun_runtime(prefix, source, bun)
         handler = compile_link_handler(runtime)
+        panel = compile_native_panel(runtime)
         private_directory(runtime / "natives")
         frozen_dependencies(runtime, private_bun)
         native = native_addon(runtime, official["version"], private_bun, native_dir)
@@ -517,7 +556,7 @@ def prepare_candidate(prefix, origin, bun=None, upstream=UPSTREAM, upstream_vers
                     "version": official["version"], "commit": git(source, "rev-parse", "HEAD"),
                     "forkCommit": fork_commit, "fork": {"remote": str(origin), "branch": branch or BRANCH},
                     "upstream": official, "bun": private_bun, "native": native, "validation": evidence,
-                    "pathLinkHandler": handler}
+                    "pathLinkHandler": handler, "nativePanel": panel}
         write_bytes(runtime / "rex-omp", launcher_bytes(prefix, runtime), 0o700)
         # Publish ready only after the complete gate; failed candidates are private.
         json_write(runtime / "runtime.json", metadata)
@@ -674,6 +713,7 @@ def apply_transaction(plans, finish=None, restore=None):
 def activate(prefix, runtime, locations, observer=True):
     _, metadata = ready_runtime(prefix, runtime.name)
     handler = link_handler(runtime, metadata)
+    panel_executable = native_panel(runtime, metadata)
     rex_dir, bin_dir = (Path(locations[name]) for name in ("rexDir", "binDir"))
     for directory in (rex_dir, bin_dir):
         safe_path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -717,7 +757,12 @@ def activate(prefix, runtime, locations, observer=True):
             panel = resource / "tui/main.ts"
             if panel.is_file():
                 command = shlex.join([str(metadata["bun"]), str(panel)])
-                write_bytes(module_stage / "tui-entry", ('#!/bin/sh\nexec ' + command + ' "$@"\n').encode(), 0o700)
+                script = "#!/bin/sh\n"
+                if panel_executable:
+                    script += ('if [ "${1-}" = panel ]; then\n  exec ' +
+                               shlex.quote(str(panel_executable)) + ' "$@"\nfi\n')
+                script += 'exec ' + command + ' "$@"\n'
+                write_bytes(module_stage / "tui-entry", script.encode(), 0o700)
             original = config.read_bytes() if config.exists() else b""
             if module.exists() and (BEGIN not in original or not (module / "lua/init.lua").is_file()):
                 raise RexError("Refusing to replace an unmanaged Rex workspace directory: " + str(module))
