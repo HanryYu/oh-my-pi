@@ -15,6 +15,8 @@ Run `rex-omp` in Rex. A new interactive conversation opens its workspace sidebar
 
 The sidebar exposes a detected GUI editor, a reusable project terminal, Git changes, current-task subagents, selected scripts and listening servers. Select a script to inspect its command and current-worktree directory, then press Enter to run. Running scripts show their observed process state and log path; hiding the observer does not stop them or close the project terminal.
 
+Rex OMP and the AGY Rex Workspace plugin share a Bun/OpenTUI sidebar. The panel uses the active Rex palette, right-aligns status and count metadata, and prioritizes action labels in narrow splits. `↑`/`↓` move focus, `Enter` opens the selection, and `q` hides only the sidebar.
+
 **Add script** asks the current OMP session's AI to inspect actual project configuration and script contents, adjust invocations, and save only the important commands: usually 3–5, at most 6. Static discovery from package/launch/Make/Just configuration and project script directories supplies candidates, not automatic sidebar entries. The bundled [`rex-omp-workspace` skill](packages/coding-agent/rex-workspace/skills/rex-omp-workspace/SKILL.md) documents the `scripts discover`, `list` and revision-checked `set` interface. Discovery and saving never execute scripts.
 
 Private project configuration is shared by every Git worktree through the canonical common-directory identity. Selected commands run relative to the current checkout; concurrent updates are rejected instead of silently overwriting another worktree. Old private commands remain review candidates. Script changes invalidate pending execution IDs.

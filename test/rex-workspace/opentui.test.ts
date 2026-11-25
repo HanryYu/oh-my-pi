@@ -40,6 +40,22 @@ test("routes project actions and generation IDs from the rendered targets", () =
 	expect(f.lines().join("\n")).not.toMatch(/Open in|Changes|Commit|Subagents|Servers/);
 });
 
+test("workspace rows prioritize the action label when status cannot fit", () => {
+	const f = fixture();
+	f.snapshot.agents[0].name = "构建 Worker";
+	f.snapshot.agents[0].status = "failed";
+	f.refresh();
+
+	const wide = f.panel.render(36, 26).find(row => row.text.includes("Worker"))!;
+	expect(wide.detail?.style).toBe("error");
+	expect(wide.text.slice(wide.detail!.start)).toBe("failed");
+	expect(Bun.stringWidth(wide.text)).toBe(36);
+
+	const narrow = f.panel.render(13, 26).find(row => row.text.includes("Worker"))!;
+	expect(narrow.text.trim()).toBe("构建 Worker");
+	expect(narrow.detail).toBeUndefined();
+});
+
 test("clicks survive status updates but cannot activate a moved or replaced row", () => {
 	const f = fixture();
 	const y = f.y("Worker");

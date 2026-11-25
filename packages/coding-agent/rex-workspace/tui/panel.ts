@@ -1,11 +1,15 @@
 import { clean, fit, wrap } from "./text";
 
-export type Style = "text" | "muted" | "accent" | "selected" | "error" | "good" | "heading";
-export interface Row { text: string; style: Style }
+export type Style = "text" | "muted" | "accent" | "selected" | "error" | "good" | "heading" | "project";
+export interface Row {
+	text: string;
+	style: Style;
+	detail?: { start: number; style: Style };
+}
 export type Action = { type: string; id?: string; key?: string; message?: string };
 
 type Data = Record<string, unknown>;
-type Item = Row & { identity: string; action?: Action; group?: string; detail?: string; selected?: boolean };
+type Item = { text: string; style: Style; identity: string; action?: Action; group?: string; detail?: string; detailStyle?: Style; selected?: boolean };
 type Hit = { action: Action; identity: string };
 type Press = Hit & { x: number; y: number };
 type PendingScript = { id: string; label: unknown; command: unknown; cwd: unknown; source: unknown; offset: number };
@@ -137,7 +141,7 @@ export class Panel {
 		};
 		const group = (id: string, label: string, count?: number): boolean => {
 			if (rows.length) add("", "text", `gap:${id}`);
-			const item = add(label + (count === undefined ? "" : ` · ${count}`), "heading", `group:${id}`, { type: "toggle", id });
+			const item = add(label, "heading", `group:${id}`, { type: "toggle", id }, count?.toString());
 			item.group = id;
 			return !this.collapsed.has(id);
 		};
@@ -160,16 +164,17 @@ export class Panel {
 			}
 			return rows;
 		}
-		if (!Object.keys(s).length) { add("连接工作区…", "muted", "connecting"); return rows; }
+		if (!Object.keys(s).length) { add("Connecting to workspace…", "muted", "connecting"); return rows; }
 		const cwd = field(project, "cwd", field(main, "cwd", "", 4096), 4096).replace(/\/+$/, "");
-		add(cwd.split("/").pop() || "/", "heading", "project");
+		const git = project.git === true;
+		add(`▌ ${cwd.split("/").pop() || "/"}`, "project", "project");
+		if (git) add(`  ⎇ ${field(project, "branch", field(project, "head", "No commits"))}`, "muted", "branch");
 		const editor = data(project.editor);
 		if (editor.available === true) add(`Open in ${field(editor, "label", "editor")}`, "accent", "editor", { type: "open-editor" });
 		add("Terminal", "accent", "terminal", { type: "open-terminal" });
-		if (project.git === true) {
-			add("", "text", "gap:git");
+		if (git) {
+			add(`  ${"─".repeat(Math.max(0, this.width - 2))}`, "muted", "gap:git");
 			const changes = data(project.changes);
-			add(`⎇ ${field(project, "branch", field(project, "head", "No commits"))}`, "muted", "branch");
 			const files = typeof changes.files === "number" || typeof changes.files === "string" ? Number(changes.files) || 0 : 0;
 			let summary = `Changes · ${files} ${files === 1 ? "file" : "files"}`;
 			let detail = `+${clean(String(changes.added ?? 0), true)} -${clean(String(changes.removed ?? 0), true)}`;
@@ -185,6 +190,8 @@ export class Panel {
 				const status = field(agent, "status", "unknown", 64);
 				const item = add(field(agent, "name", field(agent, "id", key)), status === "failed" || status === "error" ? "error" : "text", `agent:${key}`, { type: "select", key }, statuses[status] ?? status);
 				item.selected = key === s.selected;
+				if (status === "failed" || status === "error") item.detailStyle = "error";
+				else if (status === "idle" || status === "completed" || status === "done") item.detailStyle = "good";
 				if (item.selected) item.style = "accent";
 			}
 		}
@@ -227,7 +234,7 @@ export class Panel {
 			add(`Running · ${tasks.length}`, "heading", "running");
 			for (const task of tasks) {
 				const id = task.id as string;
-				add(field(task, "label", id), "accent", `task:${id}`, { type: "open-task", id }, "›");
+				add(field(task, "label", id), "accent", `task:${id}`, { type: "open-task", id });
 			}
 		}
 		return rows;
@@ -260,23 +267,24 @@ export class Panel {
 		for (let i = this.offset; i < Math.min(this.rows.length, this.offset + this.available); i++) {
 			const item = this.rows[i]!;
 			let { text, style } = item;
+			let detail: Row["detail"];
 			if (item.action) {
 				const focused = this.keyboard && same(item.action, this.focus) && !this.inputKind;
 				const held = this.press && same(item.action, this.press.action) && item.identity === this.press.identity && this.press.y === out.length;
-				const marker = item.group ? this.collapsed.has(item.group) ? "▸ " : "▾ " : focused ? "› " : item.selected ? "● " : "  ";
-				const room = Math.max(0, this.width - Bun.stringWidth(marker));
-				if (item.detail !== undefined && room > 0) {
-					const detail = fit(item.detail, Math.max(0, room - 2));
-					text = fit(text, Math.max(0, room - Bun.stringWidth(detail) - 1));
-					text += " ".repeat(Math.max(1, room - Bun.stringWidth(text) - Bun.stringWidth(detail))) + detail;
-				} else text = fit(text, room);
-				// At one or two cells, retain useful content instead of an all-indent row.
-				if (this.width <= 2 && !item.group) text = fit(item.text, this.width);
-				else text = marker + text;
+				const marker = this.width <= 2 ? "" : item.group ? this.collapsed.has(item.group) ? "▸ " : "▾ " : focused ? "› " : item.selected ? "● " : "  ";
+				const room = this.width - marker.length;
+				const detailBudget = Math.min(Math.floor(room / 2), room - 9);
+				const suffixWidth = item.detail ? Bun.stringWidth(item.detail) : 0;
+				if (item.detail && suffixWidth && suffixWidth <= detailBudget) {
+					const label = fit(text, room - suffixWidth - 1);
+					text = marker + label + " ".repeat(room - Bun.stringWidth(label) - suffixWidth);
+					detail = { start: text.length, style: item.detailStyle ?? "muted" };
+					text += item.detail;
+				} else text = marker + fit(text, room);
 				this.hits.set(out.length, { action: item.action, identity: item.identity });
-				if (focused || held) style = "selected";
+				if (focused || held) { style = "selected"; detail = undefined; }
 			}
-			out.push({ text: fit(text, this.width), style });
+			out.push(detail ? { text, style, detail } : { text: fit(text, this.width), style });
 		}
 		if (this.press) {
 			const hit = this.hits.get(this.press.y);
@@ -290,15 +298,18 @@ export class Panel {
 				const main = data(this.snapshot.main);
 				footer = script ? field(script, "command", "", 4096) : field(main, "intent", field(main, "state", "", 512), 512);
 			}
+			if (!footer && !this.inputKind && this.rows.some(row => row.action)) {
+				footer = this.width >= 27 ? "↑↓ Move   ↵ Open   q Hide" : "↑↓  ↵  q";
+			}
 			out.push({ text: fit((this.noticeError && footer ? "! " : "") + footer, this.width), style: this.noticeError ? "error" : "muted" });
 		}
 		if (inputRows) {
 			if (this.inputKind === "run-script") {
 				const current = this.pendingScript ? this.script(this.pendingScript.id) : undefined;
-				out.push({ text: fit(current?.state === "running" ? "Esc Back" : "Enter Run · Esc Cancel", this.width), style: "accent" });
+				out.push({ text: fit(current?.state === "running" ? "Esc Back" : this.width >= 20 ? "↵ Run   Esc Cancel" : "↵ Run  Esc", this.width), style: "accent" });
 			} else {
-				const label = this.width >= 4 ? fit("Commit staged", this.width - 4) + " › " : "";
-				out.push({ text: fit(label + this.input.display(Math.max(1, this.width - Bun.stringWidth(label))), this.width), style: "accent" });
+				const prompt = this.width >= 30 ? "Commit message › " : this.width >= 12 ? "Message › " : "";
+				out.push({ text: fit(prompt + this.input.display(this.width - Bun.stringWidth(prompt)), this.width), style: "accent" });
 			}
 		}
 		return out;
@@ -352,7 +363,7 @@ export class Panel {
 			return;
 		}
 		const value = this.input.value().trim();
-		if (!value) { this.report("输入提交信息", true); return; }
+		if (!value) { this.report("Enter a commit message", true); return; }
 		this.inputKind = undefined;
 		this.input = new Input();
 		this.notice = "";

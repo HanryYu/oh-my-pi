@@ -1,4 +1,4 @@
-import { BoxRenderable, createCliRenderer, RGBA, TextAttributes, TextRenderable } from "@opentui/core";
+import { BoxRenderable, createCliRenderer, RGBA, StyledText, TextAttributes, TextRenderable } from "@opentui/core";
 import type { Subprocess } from "bun";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ if ((kind !== "panel" && kind !== "diff" && kind !== "task") || !directory?.star
 const defaultFg = RGBA.defaultForeground();
 const foreground: Record<Style, RGBA> = {
 	text: defaultFg, heading: defaultFg, muted: RGBA.fromIndex(8), accent: RGBA.fromIndex(6),
-	selected: RGBA.fromIndex(6), error: RGBA.fromIndex(1), good: RGBA.fromIndex(2),
+	project: RGBA.fromIndex(6), selected: defaultFg, error: RGBA.fromIndex(1), good: RGBA.fromIndex(2),
 };
 const renderer = await createCliRenderer({
 	backgroundColor: RGBA.defaultBackground(), screenMode: "alternate-screen",
@@ -92,15 +92,21 @@ function draw() {
 		const row = rows[index];
 		const style = row?.style ?? "text";
 		const fg = foreground[style];
-		const attributes = style === "heading" || style === "selected" ? TextAttributes.BOLD : 0;
+		const attributes = style === "heading" || style === "project" ? TextAttributes.BOLD :
+			style === "selected" && kind === "panel" ? TextAttributes.INVERSE : TextAttributes.NONE;
+		const text = row?.text ?? "";
+		const content = row?.detail ? new StyledText([
+			{ __isChunk: true, text: text.slice(0, row.detail.start), fg, attributes },
+			{ __isChunk: true, text: text.slice(row.detail.start), fg: foreground[row.detail.style] },
+		]) : text;
 		let node = slots[index];
 		if (!node) {
 			node = new TextRenderable(renderer, { width: "100%", height: 1, flexShrink: 0,
-				content: row?.text ?? "", fg, attributes, selectable: false, wrapMode: "none" });
+				content, fg, attributes, selectable: false, wrapMode: "none" });
 			slots[index] = node;
 			screen.add(node);
 		} else {
-			node.content = row?.text ?? "";
+			node.content = content;
 			node.fg = fg;
 			node.attributes = attributes;
 		}
