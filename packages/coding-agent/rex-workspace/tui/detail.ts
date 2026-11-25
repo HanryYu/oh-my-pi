@@ -1,7 +1,7 @@
 import type { Row, Style } from "./panel";
 import { clean, fit, wrap } from "./text";
 
-type DetailSnapshot = { title?: unknown; text?: unknown; task?: Record<string, unknown> };
+type DetailSnapshot = { task?: Record<string, unknown> };
 
 export class Detail {
 	private snapshot: DetailSnapshot = {};
@@ -10,29 +10,25 @@ export class Detail {
 	private page = 1;
 	private offset: number | undefined;
 
-	constructor(private readonly kind: "diff" | "task", private readonly close: () => void) {
-		this.offset = kind === "diff" ? 0 : undefined;
-	}
+	constructor(private readonly close: () => void) {}
 
 	receive(snapshot: unknown) {
 		this.snapshot = snapshot && typeof snapshot === "object" ? snapshot as DetailSnapshot : {};
 		this.width = 0;
-		if (this.kind === "diff") this.offset = 0;
 	}
 
 	report(message: string, error: boolean) {
 		if (error) {
-			this.snapshot = this.kind === "task" ? { task: { error: message } } : { title: "Changes", text: message };
+			this.snapshot = { task: { error: message } };
 			this.width = 0;
 		}
 	}
 
 	render(width: number, height: number): Row[] {
 		const task = this.snapshot.task;
-		const isTask = this.kind === "task";
-		this.page = Math.max(0, height - (isTask ? 2 : 1));
+		this.page = Math.max(0, height - 2);
 		const state = task?.state === "running" ? "Running" : `Exited ${task?.exitCode ?? "?"}`;
-		const title = isTask ? task?.pid ? `${clean(task.label, true)} · PID ${task.pid} · ${state}` : "Task" : clean(this.snapshot.title, true) || "Changes";
+		const title = task?.pid ? `${clean(task.label, true)} · PID ${task.pid} · ${state}` : "Task";
 		if (this.width !== width) {
 			this.width = width;
 			this.lines = [];
@@ -50,15 +46,11 @@ export class Detail {
 					append(log || "[No output yet]", log ? "text" : "muted");
 				}
 				if (task.error) append(clean(task.error), "error");
-			} else if (!isTask) {
-				for (const line of clean(this.snapshot.text).split("\n")) {
-					append(line, line.startsWith("+") ? "good" : line.startsWith("-") ? "error" : line.startsWith("@@") ? "accent" : "text");
-				}
 			}
 		}
 		const start = this.offset === undefined ? this.maximum() : Math.min(this.offset, this.maximum());
 		const rows: Row[] = [{ text: fit(title, width), style: "heading" }, ...this.lines.slice(start, start + this.page)];
-		if (isTask && height >= 2) {
+		if (height >= 2) {
 			while (rows.length < height - 1) rows.push({ text: "", style: "text" });
 			rows.push({ text: fit("↑↓ Scroll · Home Details · End Follow · Esc Close", width), style: "muted" });
 		}

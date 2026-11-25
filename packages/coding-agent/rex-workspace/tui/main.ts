@@ -3,6 +3,7 @@ import type { Subprocess } from "bun";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Detail } from "./detail";
+import { Diff } from "./diff";
 import { type Action, Panel, type Style } from "./panel";
 import { clean } from "./text";
 
@@ -13,12 +14,14 @@ if ((kind !== "panel" && kind !== "diff" && kind !== "task") || !directory?.star
 	throw new Error("Usage: tui-entry panel|diff|task /snapshot/root [request|observer /command …]");
 }
 
-// The terminal's default background/foreground and live indexed palette are the
-// same roles used by the Rex workspace. Do not probe or override them ourselves.
+// Foreground roles follow the active Rex theme; diff surfaces tint that same background.
 const defaultFg = RGBA.defaultForeground();
 const foreground: Record<Style, RGBA> = {
 	text: defaultFg, heading: defaultFg, muted: RGBA.fromIndex(8), accent: RGBA.fromIndex(6),
 	project: RGBA.fromIndex(6), selected: defaultFg, error: RGBA.fromIndex(1), good: RGBA.fromIndex(2),
+};
+const emphasis: Partial<Record<Style, number>> = {
+	heading: TextAttributes.BOLD, project: TextAttributes.BOLD, selected: TextAttributes.INVERSE,
 };
 const renderer = await createCliRenderer({
 	backgroundColor: RGBA.defaultBackground(), screenMode: "alternate-screen",
@@ -66,7 +69,8 @@ function send(action: Action) {
 	});
 }
 
-const model = kind === "panel" ? new Panel(send) : new Detail(kind, () => send({ type: "close-preview" }));
+const closePreview = () => send({ type: "close-preview" });
+const model = kind === "panel" ? new Panel(send) : kind === "diff" ? new Diff(closePreview) : new Detail(closePreview);
 const screen = new BoxRenderable(renderer, {
 	width: "100%", height: "100%", flexDirection: "column", overflow: "hidden",
 	onMouseDown(event) { if (event.button === 0) { model.mouse("down", event.x, event.y); draw(); } },
@@ -81,6 +85,25 @@ const screen = new BoxRenderable(renderer, {
 });
 renderer.root.add(screen);
 const slots: TextRenderable[] = [];
+const diffSurface: Partial<Record<"add" | "remove", RGBA>> = {};
+if (kind === "diff") {
+	const updateDiffColors = (palette: { defaultBackground: string | null; palette: readonly (string | null)[] }) => {
+		const base = palette.defaultBackground ? RGBA.fromHex(palette.defaultBackground) : undefined;
+		for (const [role, index] of [["add", 2], ["remove", 1]] as const) {
+			const color = palette.palette[index];
+			if (!base || !color) { delete diffSurface[role]; continue; }
+			const tone = RGBA.fromHex(color);
+			diffSurface[role] = RGBA.fromValues(
+				base.r + (tone.r - base.r) * 0.16,
+				base.g + (tone.g - base.g) * 0.16,
+				base.b + (tone.b - base.b) * 0.16,
+			);
+		}
+		draw();
+	};
+	renderer.on("palette", updateDiffColors);
+	void renderer.getPalette({ timeout: 350 }).catch(() => { /* Indexed markers remain visible without a palette reply. */ });
+}
 function draw() {
 	if (closing) return;
 	const height = Math.max(1, renderer.height);
@@ -92,10 +115,13 @@ function draw() {
 		const row = rows[index];
 		const style = row?.style ?? "text";
 		const fg = foreground[style];
-		const attributes = style === "heading" || style === "project" ? TextAttributes.BOLD :
-			style === "selected" && kind === "panel" ? TextAttributes.INVERSE : TextAttributes.NONE;
+		const attributes = emphasis[style] ?? TextAttributes.NONE;
 		const text = row?.text ?? "";
-		const content = row?.detail ? new StyledText([
+		const content = row?.spans ? new StyledText(row.spans.map((span, i, all) => {
+			const bg = span.surface && diffSurface[span.surface];
+			const value = bg && i === all.length - 1 ? span.text + " ".repeat(Math.max(0, width - Bun.stringWidth(text))) : span.text;
+			return { __isChunk: true, text: value, fg: foreground[span.style], bg, attributes: emphasis[span.style] };
+		})) : row?.detail ? new StyledText([
 			{ __isChunk: true, text: text.slice(0, row.detail.start), fg, attributes },
 			{ __isChunk: true, text: text.slice(row.detail.start), fg: foreground[row.detail.style] },
 		]) : text;
