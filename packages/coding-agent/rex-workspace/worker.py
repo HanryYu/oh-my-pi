@@ -24,11 +24,12 @@ import time
 from urllib.parse import urlparse
 import uuid
 
-from project import ProjectError, ProjectState
+from project import PROJECT_EVENT_DELAY, PROJECT_REFRESH_INTERVAL, PathEvents, ProjectError, ProjectState
 
 FRAME_LIMIT = 1024 * 1024
 PUBLISH_NAMES = frozenset(("root.json", "view.json", "workspace.json", "preview.json", "task.json", "curation-request.json"))
 ROOT_PATTERN = re.compile(r"rsv-(\d+)-(\d+)-([a-f0-9]{10})\Z")
+SOURCE_REFRESH_INTERVAL = 4
 
 
 def digest(value):
@@ -122,6 +123,8 @@ def validate_source(root, live=True):
     match = ROOT_PATTERN.fullmatch(root.name)
     if not match or int(match[1]) != os.getuid():
         raise ValueError("invalid root identity")
+    if live and not alive(int(match[2])):
+        raise ValueError("source has ended")
     source = read_json(root / "root.json")
     pid = source.get("pid")
     # Synced legacy extensions publish v2, but their OMP cannot run rex-view.
@@ -283,6 +286,8 @@ class ProjectSlot:
         self.future = None
         self.kind = None
         self.refresh_at = 0
+        self.visible = True
+        self.watch_paths = self.project.watch_paths()
         self.retired = False
         self.task = None
         self.task_at = 0
@@ -295,6 +300,10 @@ class ProjectSlot:
                 return
             raise ValueError("project action queue is full")
         self.pending.append((kind, request))
+
+    def refresh_soon(self, delay=0):
+        if self.visible:
+            self.refresh_at = min(self.refresh_at, time.monotonic() + delay)
 
     def execute(self, kind, request):
         if self.retired:
@@ -356,6 +365,8 @@ class Watcher:
         self.scan_dir = Path(scan_dir or os.environ.get("REX_WORKSPACE_SCAN_DIR", "/tmp")).resolve()
         self.state = state_directory(self.module)
         self.selector = selectors.DefaultSelector()
+        self.events = PathEvents()
+        self.pending_sources = set()
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rex-project")
         self.emit = emit or self.stdout
         self.roots = {}
@@ -428,10 +439,43 @@ class Watcher:
             self.retired.append(slot)
             entry["project"] = None
 
-    def scan(self):
+    def sync_events(self):
+        paths = {self.scan_dir} | self.pending_sources
+        for entry in self.roots.values():
+            if not entry["active"]:
+                continue
+            paths.add(entry["root"] / "root.json")
+            slot = entry["project"]
+            if slot and slot.visible:
+                paths.update(slot.watch_paths)
+        self.events.sync(paths)
+
+    def file_events(self):
+        changed = self.events.drain()
+        if not changed:
+            return
+        source_paths = {path.parent for path in changed
+                        if path.name == "root.json" and path.parent.parent == self.scan_dir}
+        source_paths.update(changed & self.pending_sources)
+        if self.scan_dir in changed:
+            self.scan()
+        elif source_paths:
+            self.scan(source_paths)
+        for entry in self.roots.values():
+            slot = entry["project"]
+            if slot and slot.visible and not changed.isdisjoint(slot.watch_paths):
+                slot.project.invalidate_git()
+                slot.refresh_soon(PROJECT_EVENT_DELAY)
+        self.sync_events()  # Rearm files replaced by atomic rename.
+
+    def scan(self, targets=None):
         found = set()
+        if targets is None:
+            self.pending_sources.clear()
+        else:
+            self.pending_sources.difference_update(targets)
         try:
-            paths = self.scan_dir.iterdir()
+            paths = self.scan_dir.iterdir() if targets is None else targets
             for path in paths:
                 if not ROOT_PATTERN.fullmatch(path.name):
                     continue
@@ -473,12 +517,15 @@ class Watcher:
                         entry["source"] = source
                         entry["active"] = True
                         self.emit({"type": "source", "root": key, "source": source, "layout": layout})
+                except FileNotFoundError:
+                    if path.is_dir() and alive(int(ROOT_PATTERN.fullmatch(path.name)[2])):
+                        self.pending_sources.add(path)
                 except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
                     continue  # One corrupt/private legacy source never hides other sessions.
         except OSError:
             pass
         for key, entry in list(self.roots.items()):
-            if entry["active"] and key not in found:
+            if entry["active"] and key not in found and (targets is None or entry["root"] in targets):
                 entry["active"] = False
                 self.retire_project(entry)
                 self.emit({"type": "gone", "root": key})
@@ -509,7 +556,7 @@ class Watcher:
             raise ValueError("watcher is shutting down")
         if kind == "publish" and command.get("name") == "root.json":
             raise ValueError("source snapshots belong to the conversation")
-        entry = self.root_entry(command.get("root"), active=kind not in ("publish", "forget"))
+        entry = self.root_entry(command.get("root"), active=kind not in ("publish", "forget", "suspend"))
         root = str(entry["root"])
         if kind == "publish":
             atomic_json(entry["root"], command.get("name"), command.get("data"))
@@ -526,7 +573,17 @@ class Watcher:
             if entry["project"] is None:
                 self.generation += 1
                 entry["project"] = ProjectSlot(entry["source"], entry["root"], self.generation)
-            entry["project"].enqueue("refresh")
+            slot = entry["project"]
+            if not slot.visible:
+                slot.project.invalidate_git()
+            slot.visible = True
+            slot.refresh_soon()
+            self.sync_events()
+        elif kind == "suspend":
+            if slot := entry["project"]:
+                slot.visible = False
+                slot.pending = deque(item for item in slot.pending if item[0] not in ("refresh", "task-tail"))
+                self.sync_events()
         elif kind == "curate-scripts":
             request_script_curation(entry["root"])
             self.emit({"type": "response", "root": root, "event": {
@@ -562,7 +619,10 @@ class Watcher:
                     result = future.result()
                     if kind == "refresh":
                         slot.snapshot = result
-                        self.emit({"type": "project", "root": key, "project": result})
+                        if slot.visible:
+                            self.emit({"type": "project", "root": key, "project": result})
+                            slot.watch_paths = slot.project.watch_paths()
+                            self.sync_events()
                     elif kind in ("open-task", "task-tail"):
                         if result is not None:
                             self.emit({"type": "response", "root": key, "event": dict(result, type="task")})
@@ -572,11 +632,11 @@ class Watcher:
                 except Exception as error:
                     self.emit({"type": "response", "root": key, "event": {"type": "notice", "error": True, "text": text(error)}})
                 if kind not in ("refresh", "task-tail", "close-task"):
-                    slot.refresh_at = 0
-            if now - slot.refresh_at >= 2.5:
+                    slot.refresh_soon()
+            if slot.visible and slot.kind != "refresh" and now >= slot.refresh_at:
                 slot.enqueue("refresh")
-                slot.refresh_at = now
-            if slot.task is not None and now - slot.task_at >= 1:
+                slot.refresh_at = now + PROJECT_REFRESH_INTERVAL
+            if slot.visible and slot.task is not None and now - slot.task_at >= 1:
                 slot.enqueue("task-tail")
                 slot.task_at = now
             if slot.future is None and slot.pending:
@@ -697,6 +757,9 @@ class Watcher:
             self.stdin_flags = fcntl.fcntl(sys.stdin.fileno(), fcntl.F_GETFL)
             os.set_blocking(sys.stdin.fileno(), False)
             self.selector.register(sys.stdin.fileno(), selectors.EVENT_READ, ("stdin", None))
+            if self.events.queue is not None:
+                self.sync_events()
+                self.selector.register(self.events, selectors.EVENT_READ, ("files", None))
             self.emit({"type": "ready", "pid": os.getpid()})
             next_scan = 0
             while not self.stopping:
@@ -705,13 +768,20 @@ class Watcher:
                     break
                 if self.shutdown_at is None and now >= next_scan:
                     self.scan()
-                    next_scan = now + 0.25
+                    self.sync_events()
+                    next_scan = now + SOURCE_REFRESH_INTERVAL
                 self.project_tick()
-                for key, mask in self.selector.select(0.05):
+                busy = any(entry["project"] and entry["project"].future for entry in self.roots.values())
+                for key, mask in self.selector.select(0.05 if busy else 0.25):
                     kind, payload = key.data
                     try:
                         if kind == "stdin":
                             self.stdin()
+                        elif kind == "files":
+                            if self.shutdown_at is None:
+                                self.file_events()
+                            else:
+                                self.events.drain()
                         elif kind == "server":
                             connection, _ = key.fileobj.accept()
                             connection.setblocking(False)
@@ -755,6 +825,7 @@ class Watcher:
             os.close(entry["lock_fd"])
         self.roots.clear()
         self.selector.close()
+        self.events.close()
         if self.stdin_flags is not None:
             fcntl.fcntl(sys.stdin.fileno(), fcntl.F_SETFL, self.stdin_flags)
         # Never close ProjectState while a serial action holds its lock; drain

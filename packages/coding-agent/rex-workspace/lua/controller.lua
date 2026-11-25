@@ -224,14 +224,18 @@ function Controller:hide(state)
   state.hidden = true
   self:close_preview(state, false)
   self:close_detail(state)
+  if state.observed then
+    self:emit(state, "suspend")
+    state.observed = false
+  end
   local id = state.panel
   state.panel, state.window = nil, nil
   self:close_block(state, id)
   self:publish(state)
 end
 
-function Controller:observe(state)
-  if not state.observed then
+function Controller:observe(state, refresh)
+  if refresh or not state.observed then
     state.observed = true
     self:emit(state, "observe")
   end
@@ -322,7 +326,7 @@ function Controller:show(state)
   if state.panel and window_of(view, state.panel) then
     state.hidden = false
     self:apply_width(state)
-    self:observe(state)
+    self:observe(state, true)
     self:publish(state)
     return
   end

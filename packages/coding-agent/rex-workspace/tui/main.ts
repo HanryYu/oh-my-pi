@@ -1,6 +1,6 @@
 import { BoxRenderable, createCliRenderer, RGBA, StyledText, TextAttributes, TextRenderable } from "@opentui/core";
 import type { Subprocess } from "bun";
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, type FSWatcher, fstatSync, openSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 import { Detail } from "./detail";
 import { Diff } from "./diff";
@@ -28,7 +28,8 @@ const renderer = await createCliRenderer({
 	consoleMode: "disabled", openConsoleOnError: false, exitOnCtrlC: false,
 	useKittyKeyboard: null, useMouse: true, enableMouseMovement: false,
 });
-const source = join(directory, kind === "panel" ? "view.json" : kind === "diff" ? "preview.json" : "task.json");
+const snapshotName = kind === "panel" ? "view.json" : kind === "diff" ? "preview.json" : "task.json";
+const source = join(directory, snapshotName);
 let closing = false;
 let queue = Promise.resolve();
 let observer: Subprocess<"pipe", "ignore", "pipe"> | undefined;
@@ -175,9 +176,20 @@ function readSnapshot() {
 	}
 }
 
-const interval = setInterval(readSnapshot, 200);
+let snapshots: FSWatcher | undefined;
+try {
+	// Writers replace the file atomically. Watch its parent, not an old inode.
+	snapshots = watch(directory, { persistent: false }, (_, name) => {
+		if (name === snapshotName || name === null) readSnapshot();
+	});
+	snapshots.on("error", () => snapshots?.close());
+} catch {
+	// Reconcile periodically even on filesystems without notifications.
+}
+const interval = setInterval(readSnapshot, 5_000);
 renderer.on("destroy", () => {
 	closing = true;
+	snapshots?.close();
 	clearInterval(interval);
 	if (observer) observer.stdin.end();
 });

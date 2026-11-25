@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -19,6 +20,98 @@ import tempfile
 import threading
 import time
 import unicodedata
+from weakref import WeakValueDictionary
+
+
+class PathEvents:
+    """Shallow macOS vnode notifications; callers keep a periodic fallback."""
+
+    def __init__(self):
+        self.queue = select.kqueue() if hasattr(select, "kqueue") else None
+        self.paths = {}
+        self.fds = {}
+
+    def fileno(self):
+        return self.queue.fileno()
+
+    @staticmethod
+    def fingerprint(fd):
+        info = os.fstat(fd)
+        return info.st_mtime_ns, info.st_size, info.st_mode, info.st_uid, info.st_gid
+
+    def discard(self, path):
+        fd = self.paths.pop(path)
+        del self.fds[fd]
+        os.close(fd)
+
+    def sync(self, paths):
+        if self.queue is None:
+            return
+        for path in self.paths.keys() - paths:
+            self.discard(path)
+        for path in paths - self.paths.keys():
+            try:
+                fd = os.open(path, getattr(os, "O_EVTONLY", os.O_RDONLY) | os.O_NONBLOCK)
+            except OSError:
+                continue  # A not-yet-created index/HEAD is covered by its parent.
+            try:
+                fingerprint = self.fingerprint(fd)
+                self.queue.control([select.kevent(
+                    fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_ATTRIB
+                    | select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE,
+                )], 0)
+            except OSError:
+                os.close(fd)
+                continue
+            self.paths[path] = fd
+            self.fds[fd] = path, fingerprint
+
+    def drain(self):
+        changed = set()
+        retired = select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE
+        while True:
+            events = self.queue.control(None, 128, 0)
+            for event in events:
+                current = self.fds.get(event.ident)
+                if current is None:
+                    continue
+                path, previous = current
+                if event.fflags & retired:
+                    changed.add(path)
+                    self.discard(path)
+                    continue
+                fingerprint = self.fingerprint(event.ident)
+                self.fds[event.ident] = path, fingerprint
+                # macOS reports atime reads as NOTE_ATTRIB. A status scan must
+                # not schedule another one just because it read the index.
+                if fingerprint != previous or event.fflags & (select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND):
+                    changed.add(path)
+            if len(events) < 128:
+                return changed
+
+    def close(self):
+        if self.queue is None:
+            return
+        for path in list(self.paths):
+            self.discard(path)
+        self.queue.close()
+        self.queue = None
+
+
+class CheckoutGit:
+    """Share one concurrent status read, never task or script state."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.value = None
+        self.checked_at = self.expires_at = self.dirty_at = 0
+
+
+_git_cache_guard = threading.Lock()
+_git_cache = WeakValueDictionary()
+PROJECT_REFRESH_INTERVAL = 12
+PROJECT_EVENT_DELAY = 0.15
 
 
 class ProjectError(RuntimeError):
@@ -91,6 +184,8 @@ class ProjectState:
     DIFF_LIMIT = 512 * 1024
     SCRIPT_SCAN_LIMIT = 4096
     TASK_TAIL_LIMIT = 96 * 1024
+    REFRESH_INTERVAL = PROJECT_REFRESH_INTERVAL
+    EVENT_DELAY = PROJECT_EVENT_DELAY
 
     def __init__(self, cwd, omp_pid, state_dir, *, omp_executable="omp", command_path=None, agent_dir=None, config_home=None):
         self.cwd = os.path.realpath(cwd)
@@ -109,6 +204,7 @@ class ProjectState:
         self.config = self._config_directory / (self.project_key + ".json")
         self._worktrees = [self.root]
         self._lock = threading.RLock()
+        self._checkout_git = None
         self._scripts = {}
         self._children = []
         self._script_runs = {}
@@ -1159,6 +1255,62 @@ class ProjectState:
         self._owned_pids = owned
         return sorted(servers, key=lambda item: (item["port"], item["pid"], item["url"])), errors
 
+    def watch_paths(self):
+        """Watch checkout roots, common Git metadata and known changed files."""
+        root = Path(self.root)
+        dotgit = root / ".git"
+        paths = {root, Path(self.cwd), dotgit, self.config.parent, self.config}
+        gitdir = dotgit
+        try:
+            if dotgit.is_file():
+                with dotgit.open(encoding="utf-8", errors="surrogateescape") as stream:
+                    pointer = stream.readline(4096)
+                if pointer.startswith("gitdir: "):
+                    gitdir = (root / pointer.removeprefix("gitdir: ").rstrip("\r\n")).resolve()
+            paths.update((gitdir, gitdir / "HEAD", gitdir / "index", gitdir / "refs", gitdir / "refs/heads"))
+            common_pointer = gitdir / "commondir"
+            if common_pointer.is_file():
+                with common_pointer.open(encoding="utf-8", errors="surrogateescape") as stream:
+                    common = (gitdir / stream.readline(4096).strip()).resolve()
+                paths.update((common, common / "packed-refs", common / "refs", common / "refs/heads"))
+            checkout = self._checkout_git
+            if checkout is not None and checkout.value is not None:
+                for entry in checkout.value[2]["entries"][:32]:
+                    candidate = root / entry["path"]
+                    if _within(candidate, self.root):
+                        paths.add(candidate)
+        except (OSError, ValueError):
+            pass  # Deleted or moved checkout: the next full observation reconciles it.
+        return paths
+
+    def checkout_events(self):
+        events = PathEvents()
+        events.sync(self.watch_paths())
+        return events
+
+    def invalidate_git(self):
+        if self._checkout_git is not None:
+            self._checkout_git.dirty_at = time.monotonic()
+
+    def _git_summary(self):
+        key = (self.root, self._env["XDG_CONFIG_HOME"], self._env.get("PATH"),
+               tuple(sorted((k, v) for k, v in self._env.items() if k.startswith("GIT_"))))
+        with _git_cache_guard:
+            cache = _git_cache.get(key)
+            if cache is None:
+                _git_cache[key] = cache = CheckoutGit()
+            self._checkout_git = cache
+        with cache.lock:
+            now = time.monotonic()
+            if cache.checked_at >= cache.dirty_at and now < cache.expires_at:
+                return cache.value
+            branch = self._git("symbolic-ref", "--quiet", "--short", "HEAD", allowed=(0, 1))
+            name = _text(branch.stdout.decode("utf-8", "replace").strip()) if branch.returncode == 0 else "detached"
+            head, changes, errors = self._changes()
+            cache.value = name, head, changes, errors
+            cache.checked_at, cache.expires_at = now, time.monotonic() + 1
+            return cache.value
+
     def refresh(self):
         snapshot = {"host": _text(socket.gethostname()), "cwd": _text(self.cwd), "root": _text(self.cwd),
                     "git": False, "branch": "", "head": "",
@@ -1169,9 +1321,7 @@ class ProjectState:
             snapshot["git"] = self._repository()
             snapshot["root"] = _text(self.root)
             if snapshot["git"]:
-                branch = self._git("symbolic-ref", "--quiet", "--short", "HEAD", allowed=(0, 1))
-                snapshot["branch"] = _text(branch.stdout.decode("utf-8", "replace").strip()) if branch.returncode == 0 else "detached"
-                snapshot["head"], snapshot["changes"], git_errors = self._changes()
+                snapshot["branch"], snapshot["head"], snapshot["changes"], git_errors = self._git_summary()
                 errors.extend(git_errors)
                 if not snapshot["changes"]["headExists"]:
                     errors.append("HEAD 尚不存在；Changes 相对空树")

@@ -15,6 +15,7 @@
 
 ### Changed
 
+- Rex sidebars refresh on filesystem notifications with a slower reconciliation interval. Hiding a workspace pauses project scans without stopping its scripts; opening it refreshes the current checkout.
 - Rex Add script identifies the project's actual local workflow and prefers a single verified launcher for cooperating services instead of pinning generic commands for each package.
 
 ### Fixed
