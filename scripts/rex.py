@@ -787,6 +787,26 @@ def manager_parser():
     return parser
 
 
+def rex_session(environment):
+    block = environment.get("REX_BLOCK", "")
+    if not block.startswith("block:") or not REX_UUID.fullmatch(block[6:]):
+        return None
+    binary = shutil.which("rex", path=environment.get("PATH"))
+    if not binary:
+        return None
+    try:
+        result = subprocess.run([binary, "--autostart=false", "--timeout", "2s", "whoami", "--json"],
+                                env=environment, capture_output=True, check=True, timeout=2.5)
+        identity = json.loads(result.stdout)
+        session = identity.get("session_id") or ""
+        if (identity.get("block_id") == block and identity.get("endpoint", "").startswith("unix://")
+                and session.startswith("session:") and REX_UUID.fullmatch(session[8:])):
+            return session
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # An unavailable pane must not stop OMP from starting.
+    return None
+
+
 def entry(argv):
     if len(argv) < 2:
         raise RexError("Invalid managed launcher")
@@ -809,12 +829,15 @@ def entry(argv):
                                   "--url", forwarded[1]], dict(os.environ))
     environment = dict(os.environ, REX_WORKSPACE_OMP=str(runtime / "rex-omp"),
                        PI_NATIVES_DIR=str(runtime / "natives"))
-    if "PI_LINK_SCHEME" not in environment and "PI_LINK_HOST" not in environment:
-        session = environment.get("REX_SESSION", "").removeprefix("session:")
-        block = environment.get("REX_BLOCK", "").removeprefix("block:")
-        if REX_UUID.fullmatch(session) and REX_UUID.fullmatch(block):
+    # Current Rex terminals only export the pane ID. Keep the resolved session
+    # local to this launch for the workspace and its source-aware path links.
+    environment.pop("REX_SESSION", None)
+    if session := rex_session(environment):
+        environment["REX_SESSION"] = session
+        if "PI_LINK_SCHEME" not in environment and "PI_LINK_HOST" not in environment:
+            block = environment["REX_BLOCK"].removeprefix("block:")
             environment["PI_LINK_SCHEME"] = LINK_SCHEME
-            environment["PI_LINK_HOST"] = session.lower() + "." + block.lower()
+            environment["PI_LINK_HOST"] = session.removeprefix("session:").lower() + "." + block.lower()
     # No config/profile/account/model environment overrides. exec retains PTY,
     # controlling terminal, signals and the source CLI's normal sync lifecycle.
     os.execve(metadata["bun"], [metadata["bun"], str(runtime / "source" / CLI), *forwarded], environment)
