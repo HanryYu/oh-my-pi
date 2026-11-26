@@ -67,8 +67,7 @@ export class NativeStreamView {
       const call = current.message.content[index];
       if (!call || call.type !== "toolCall") continue;
       present.add(index);
-      const nativeTool = this.context.viewSession.getToolByName(call.name);
-      const name = nativeTool?.name ?? call.name;
+      const name = call.name;
       const partial = getStreamingPartialJson(call);
       const args = partial ? decodeStreamedToolArgs(partial, { rawInput: call.customWireName !== undefined, fullArgs: call.arguments, streamingStringKeys: streamingStringKeysForTool(name, call.customWireName !== undefined) }) : call.arguments;
       const reply = this.context.viewSession.hasBuiltInTool(name) && isReplyWrite(name, args) === true;
@@ -83,7 +82,7 @@ export class NativeStreamView {
       }
       if (!card) {
         const component = read ? this.#presenter.presentReadGroup() : this.#presenter.presentToolCall({
-          name, args, tool: nativeTool, id: call.id, cwd: this.context.viewSession.sessionManager.getCwd(),
+          name, args, id: call.id, cwd: this.context.viewSession.sessionManager.getCwd(),
         });
         card = { id: call.id, kind, component };
         this.#cards.set(index, card);

@@ -1277,7 +1277,7 @@ export function* replayTranscriptSteps(
 					const isBackground =
 						parksAsBackground(message.toolName, message.details, native) &&
 						(frame !== undefined || runningAsyncJobs.some(job => job.id === jobId));
-					const settled = isBackground && isSettledJobFrame(frame?.details);
+					const settled = frame !== undefined && isBackground && isSettledJobFrame(frame.details);
 					// A background job call's persisted result is only its "still running"
 					// snapshot; the job's latest frame supersedes it. Until that frame
 					// settles, keep the card partial, parked, and in `pendingTools` so

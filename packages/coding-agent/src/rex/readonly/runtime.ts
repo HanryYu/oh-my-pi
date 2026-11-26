@@ -415,7 +415,8 @@ export async function run(options: ViewerOptions): Promise<void> {
     // IPC namespace, never executable code.
     const worker = path.resolve(import.meta.dir, "../../../rex-workspace/worker.py");
     const child = Bun.spawn(["/usr/bin/python3", worker, "request", "--root", source.root, "--module", options.module, "--view", "detail"], { stdin: "pipe", stdout: "ignore", stderr: "pipe", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", OMP_CONFIG_SYNC: "0" } });
-    child.stdin.end(JSON.stringify({ type: "close-detail" }));
+    child.stdin.write(JSON.stringify({ type: "close-detail" }));
+    child.stdin.end();
     const error = await new Response(child.stderr).text();
     if (await child.exited !== 0) process.stderr.write(error || "Could not close the detail pane\n");
   }

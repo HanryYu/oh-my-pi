@@ -456,25 +456,36 @@ class UpdateTests(unittest.TestCase):
         runtime = self.install_old()
         session = "11111111-2222-4333-8444-555555555555"
         block = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+        identity = {"session_id": "session:" + session, "block_id": "block:" + block,
+                    "endpoint": "unix:///test/rex.sock"}
+        bound = {"REX_SESSION": "session:" + session, "PI_LINK_SCHEME": "rex-omp-file",
+                 "PI_LINK_HOST": session + "." + block.lower()}
         cases = [
-            ({"REX_SESSION": "session:" + session, "REX_BLOCK": "block:" + block},
-             {"PI_LINK_SCHEME": "rex-omp-file", "PI_LINK_HOST": session + "." + block.lower()}),
-            ({}, {}),
-            ({"REX_SESSION": "session:invalid", "REX_BLOCK": "block:" + block}, {}),
-            ({"REX_SESSION": "session:" + session}, {}),
-            ({"REX_SESSION": session, "REX_BLOCK": block, "PI_LINK_SCHEME": "custom"},
-             {"PI_LINK_SCHEME": "custom"}),
-            ({"REX_SESSION": session, "REX_BLOCK": block, "PI_LINK_HOST": ""},
-             {"PI_LINK_HOST": ""}),
+            ({"REX_BLOCK": "block:" + block}, identity, bound),
+            ({"REX_SESSION": "session:forged", "REX_BLOCK": "block:" + block}, identity, bound),
+            ({}, identity, {}),
+            ({"REX_BLOCK": "block:invalid"}, identity, {}),
+            ({"REX_SESSION": "session:" + session}, identity, {}),
+            ({"REX_BLOCK": "block:" + block, "PI_LINK_SCHEME": "custom"}, identity,
+             {"REX_SESSION": "session:" + session, "PI_LINK_SCHEME": "custom"}),
+            ({"REX_BLOCK": "block:" + block, "PI_LINK_HOST": ""}, identity,
+             {"REX_SESSION": "session:" + session, "PI_LINK_HOST": ""}),
+            ({"REX_BLOCK": "block:" + block},
+             {**identity, "block_id": "block:ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"}, {}),
+            ({"REX_BLOCK": "block:" + block},
+             {**identity, "endpoint": "https://other-machine"}, {}),
         ]
-        for values, expected in cases:
-            with self.subTest(values=values), mock.patch.dict(os.environ, values, clear=True):
-                with mock.patch.object(rex.os, "execve", side_effect=OSError("exec boundary")) as execute:
+        for values, reply, expected in cases:
+            with self.subTest(values=values, reply=reply), mock.patch.dict(os.environ, values, clear=True):
+                response = rex.subprocess.CompletedProcess([], 0, stdout=json.dumps(reply).encode())
+                with mock.patch.object(rex.shutil, "which", return_value="/test/rex"), \
+                     mock.patch.object(rex.subprocess, "run", return_value=response), \
+                     mock.patch.object(rex.os, "execve", side_effect=OSError("exec boundary")) as execute:
                     with self.assertRaises(OSError):
                         rex.entry([str(self.prefix), runtime.name, "--no-extensions"])
                 environment = execute.call_args.args[2]
                 self.assertEqual({key: value for key, value in environment.items()
-                                  if key in ("PI_LINK_SCHEME", "PI_LINK_HOST")}, expected)
+                                  if key in ("REX_SESSION", "PI_LINK_SCHEME", "PI_LINK_HOST")}, expected)
                 self.assertEqual(dict(os.environ), values)
 
     def test_open_link_rejects_extra_arguments_before_any_exec(self):
