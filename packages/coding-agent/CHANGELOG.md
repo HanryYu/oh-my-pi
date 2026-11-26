@@ -34,6 +34,21 @@
 - Project script configuration follows the originating OMP session's config home even when the Rex observer has a different environment.
 - Rex accepts portable project scripts from nested Git worktrees while rejecting paths into a different checkout.
 - Rex recognizes both legacy `omp ps` arrays and the current daemon board's scoped process units during service discovery.
+### Fixed
+
+- Subagents launched through eval retain their originating tool-call attribution.
+- Official `v18.20.0` updates retain the native Rex bridge while excluding inline extension IDs from inherited module paths.
+- Fork updates omit historical file contents from the initial Git transfer while retaining full ancestry for official-release merges.
+- Official-release updates no longer fail when required Git objects exist only in the upstream repository.
+- Eval calls to FREEFORM tools accept raw text while retaining their originating tool-call attribution.
+- Validated updates share a private dependency cache instead of downloading unchanged packages for every candidate.
+- New Rex workspace tabs open in the conversation's owning app with input focused on the conversation.
+- Rex workspace tabs follow native session titles, use the project name before a title exists, and preserve subsequent manual renames.
+- Rex workspaces default to an 80/20 split, reapply configured widths when restoring existing panels, and can save width changes for running conversations without restarting them.
+- Rex restores the configured sidebar width when the GUI silently resets a managed split to 50/50, even without an ownership change.
+- Project script configuration follows the originating OMP session's config home even when the Rex observer has a different environment.
+- Rex accepts portable project scripts from nested Git worktrees while rejecting paths into a different checkout.
+- Rex recognizes both legacy `omp ps` arrays and the current daemon board's scoped process units during service discovery.
 ## [19.2.1] - 2026-11-25
 
 ### Breaking Changes
