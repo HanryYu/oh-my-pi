@@ -61,6 +61,8 @@ The shared Rex skill/session hook does not require this fork. Before switching t
 
 Runtimes are immutable. Existing OMP sessions retain their source files; rollback selects a previously activated runtime. Hiding or replacing the observer does not cancel agents or stop development servers. Official OMP remains available at its original installation path and can be updated separately.
 
+Read-only details reconcile live assistants with the native journal even when persistence removes opaque replay signatures, preventing repeated final answers during handoff. They never rewrite the source conversation.
+
 ### Verification
 
 Focused checks cover native bridge/readonly/eval cases, Python workspace/update behavior, Lua controller transitions and panel interactions. Initial integration validation used an independent Rex server and a scripted local provider: direct and eval launch attribution, assistant content before JSONL persistence, actual `←←` Agent Hub content, detail reuse/removal, new-task isolation and a real HTTP listener.

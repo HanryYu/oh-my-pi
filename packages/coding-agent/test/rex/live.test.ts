@@ -69,6 +69,43 @@ test("terminal handoff stays visible until exact native persisted message appear
   expect(state.live.revision).toBe(revision);
   expect(state.live.settling).toEqual([]);
 });
+
+test.each([false, true])("journal signature elision completes the assistant handoff (ended=%s)", ended => {
+  const state = fixture();
+  const final = message("final answer");
+  final.responseId = "same-response";
+  final.content = [
+    { type: "thinking", thinking: "plan", summary: true, thinkingSignature: "opaque replay signature" },
+    { type: "text", text: "final answer", textSignature: "text identity" },
+  ];
+  const durable: AssistantMessage = { ...final, content: [
+    { type: "thinking", thinking: "plan", summary: true },
+    { type: "text", text: "final answer", textSignature: "text identity" },
+  ] };
+  state.publish({ assistant: { streamId: "signed-stream", ended, message: final } });
+  state.live.poll(state.selection);
+  state.live.reconcile([durable], identity, same);
+  expect(state.live.activeAssistant).toBeUndefined();
+  expect(state.live.settling).toEqual([]);
+});
+
+test("journal handoff preserves different thinking with the same final text and metadata", () => {
+  const state = fixture();
+  const final = message("final answer");
+  final.content = [
+    { type: "thinking", thinking: "live reasoning", thinkingSignature: "opaque replay signature" },
+    { type: "text", text: "final answer" },
+  ];
+  const durable: AssistantMessage = { ...final, content: [
+    { type: "thinking", thinking: "different reasoning" },
+    { type: "text", text: "final answer" },
+  ] };
+  state.publish({ assistant: { streamId: "signed-stream", ended: true, message: final } });
+  state.live.poll(state.selection);
+  state.live.reconcile([durable], identity, same);
+  expect(state.live.settling).toEqual([final]);
+});
+
 test("full tool partials and completed results hand off by native toolCallId", () => {
   const state = fixture();
   const partial = { content: [{ type: "text" as const, text: "output-".repeat(2000) }], details: { native: { progress: [1, 2, 3] } } };

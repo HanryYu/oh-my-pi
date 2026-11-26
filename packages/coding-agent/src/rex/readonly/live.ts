@@ -63,8 +63,21 @@ function assistant(value: unknown): LiveAssistant | undefined {
   const nativeMessage = message as unknown as AssistantMessage;
   return { streamId: row.streamId, ended: row.ended, message: nativeMessage, partialArgs };
 }
+/** Native persistence may omit opaque replay signatures without changing what
+ * the reader presents. Preserve every other content field for collision checks. */
+function journalAssistant(message: AssistantMessage): AssistantMessage {
+  let content: AssistantMessage["content"] | undefined;
+  for (let index = 0; index < message.content.length; index++) {
+    const block = message.content[index];
+    if (block?.type !== "thinking" || block.thinkingSignature === undefined) continue;
+    content ??= message.content.slice();
+    content[index] = { ...block, thinkingSignature: undefined };
+  }
+  return content ? { ...message, content } : message;
+}
+
 /** Current native state only; terminal handoff messages are retained in memory
- * until their exact native identity/content appears in the read-only journal. */
+ * until their native identity and journal-equivalent content are durable. */
 export class LiveState {
   snapshot: LiveSnapshot = { seq: -1, tools: [] };
   revision = 0;
@@ -129,7 +142,7 @@ export class LiveState {
     for (const id of this.#persistedToolIds) this.#settledTools.delete(id);
     for (const [streamId, pending] of this.#settling) {
       const identity = key(pending);
-      if (identity && messages.some(message => key(message) === identity && same(message, pending))) {
+      if (identity && this.#durableByTimestamp.get(pending.timestamp)?.some(message => key(message) === identity && this.#matchesPersisted(message, pending))) {
         this.#settling.delete(streamId);
         this.revision++;
       }
@@ -144,8 +157,16 @@ export class LiveState {
     // A durable final may become visible just before the end snapshot. Native
     // content equality disambiguates same-millisecond turns without dropping
     // a genuinely different message that happens to share identity metadata.
-    if (this.#durableByTimestamp.get(message.timestamp)?.some(candidate => candidate.provider === message.provider && candidate.model === message.model && (!candidate.responseId || !message.responseId || candidate.responseId === message.responseId) && this.#sameContent?.(candidate, message))) return undefined;
+    if (this.#durableByTimestamp.get(message.timestamp)?.some(candidate => candidate.provider === message.provider && candidate.model === message.model && (!candidate.responseId || !message.responseId || candidate.responseId === message.responseId) && this.#matchesPersisted(candidate, message))) return undefined;
     return current;
+  }
+  #matchesPersisted(durable: AssistantMessage, live: AssistantMessage): boolean {
+    const same = this.#sameContent;
+    if (!same) return false;
+    if (same(durable, live)) return true;
+    const journalDurable = journalAssistant(durable);
+    const journalLive = journalAssistant(live);
+    return (journalDurable !== durable || journalLive !== live) && same(journalDurable, journalLive);
   }
   #rebuildTools(): void {
     const result = new Map(this.#settledTools);
