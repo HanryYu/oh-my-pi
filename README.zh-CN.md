@@ -23,11 +23,11 @@ rex-omp
 
 ### 在 Rex 中使用 Codex
 
-在 Rex 终端运行 `rex-codex`，或用 `rex-codex -C /path/to/checkout` 进入指定项目或现有 worktree。原生 Codex 对话、账号和模型不变；启动时打开与 OMP、AGY 共用的 Rust/Ratatui 常驻侧栏，不改标签名、不发起模型请求。安装后的 `tui-entry` 只把 `panel` 交给 Rust，Changes 和任务日志仍按需使用 Bun/OpenTUI。用 Rex 命令面板的 **Show Codex Workspace** 可重新打开，`REX_WORKSPACE_WIDTH` 与 OMP 通用。
+在 Rex 终端运行 `rex-codex`，或用 `rex-codex -C /path/to/checkout` 进入指定项目或现有 worktree。原生 Codex 对话、账号和模型不变；启动时打开与 OMP、AGY 共用的 Rust/Ratatui 常驻侧栏，不改标签名、不发起模型请求。安装后的 `tui-entry` 把 `panel`、`diff`、`task` 都交给同一个原生二进制，侧栏、Changes 和任务日志沿用 Rex 终端配色。用 Rex 命令面板的 **Show Codex Workspace** 可重新打开，`REX_WORKSPACE_WIDTH` 与 OMP 通用。
 
 Codex 侧栏提供 Changes、Terminal、编辑器、精选脚本、任务日志和监听服务，不接管 Codex 的子 agent。配置脚本时使用 [Rex Codex workspace skill](packages/coding-agent/rex-workspace/codex-skill/SKILL.md)，而非 OMP 专用的 **Add script** 按钮。
 
-安装需要 macOS、Python 3.9+、Git、Rex、`lsof`、Cargo 及 Xcode Command Line Tools（`xcrun swiftc`）。Cargo 只在安装或更新时构建侧栏，依次从 `PATH`、`~/.cargo/bin/cargo`、`/opt/homebrew/bin/cargo` 查找。安装器发布带完整性校验的 release 二进制，并删除构建产物；回退激活旧运行时时仍使用其原有 Bun 面板。安装器还准备私有 Bun 与匹配的官方 native binding，不替换 Homebrew 的 `omp`、升级全局 Bun 或修改账号、输入框、主题及全局 OMP 设置。fork 加载扩展时会排除已退役的 `rex-subagent-viewer`，但保留其文件给官方版及配置同步的其他机器使用。
+安装需要 macOS、Python 3.9+、Git、Rex、`lsof`、Cargo 及 Xcode Command Line Tools（`xcrun swiftc`）。Cargo 只在安装或更新时使用，依次从 `PATH`、`~/.cargo/bin/cargo`、`/opt/homebrew/bin/cargo` 查找。一次 Cargo 构建生成供侧栏、Changes 和任务日志共用的 `rex-workspace-panel`。安装器发布带完整性校验的 release 二进制，并删除构建产物；回退时保留旧运行时的原有分发，包括 Rust 侧栏配 Bun 预览的版本及更早的纯 Bun 版本。安装器仍为 OMP 本身准备私有 Bun 与匹配的官方 native binding，不替换 Homebrew 的 `omp`、升级全局 Bun 或修改账号、输入框、主题及全局 OMP 设置。fork 加载扩展时会排除已退役的 `rex-subagent-viewer`，但保留其文件给官方版及配置同步的其他机器使用。
 
 新 Rex 会话的路径链接携带来源 session 和 pane，不再假设 `file://` 指向本机。轻量 macOS 后台接收器只处理 `rex-omp-file:`，Lua 在已登记的 Rex 主机中定位来源：远端文件在新标签页用 Vim 只读查看，远端目录进入交互式 login shell；本机路径保持系统原有打开方式。不在本机创建远端文件副本，不调用模型；只向来源 pane 的所属客户端选页，尊重 Remote Control 权限。
 
