@@ -11,6 +11,8 @@ export interface ExecutorBackendExecOptions {
 	parentToolCallId?: string;
 	cwd: string;
 	sessionId: string;
+	/** ID of the eval invocation, not the session or its reusable kernel. */
+	parentToolCallId?: string;
 	sessionFile: string | undefined;
 	kernelOwnerId: string | undefined;
 	signal?: AbortSignal;
