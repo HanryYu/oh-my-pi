@@ -16,7 +16,7 @@
 ### Changed
 
 - Rex sidebars refresh on filesystem notifications with a slower reconciliation interval. Hiding a workspace pauses project scans without stopping its scripts; opening it refreshes the current checkout.
-- OMP, Codex and AGY share a Rust/Ratatui resident sidebar; Changes and task logs remain on-demand Bun/OpenTUI views. Installation builds the panel with Cargo, validates its executable and checksum, and preserves Bun-only dispatch for older rollback runtimes.
+- OMP, Codex and AGY share Rust/Ratatui views for the resident sidebar, Changes and task logs. One Cargo build produces the native binary for all three routes; installation validates its executable and checksum. Retained runtimes preserve their original Rust-panel/Bun-preview or Bun-only dispatch on rollback.
 - Rex Add script identifies the project's actual local workflow and prefers a single verified launcher for cooperating services instead of pinning generic commands for each package.
 
 ### Fixed

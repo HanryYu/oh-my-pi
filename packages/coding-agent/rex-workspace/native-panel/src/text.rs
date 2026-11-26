@@ -4,6 +4,15 @@ use unicode_width::UnicodeWidthStr;
 
 /// Strip terminal sequences and directional/control characters, not Unicode graphemes.
 pub(super) fn clean(value: &str, single_line: bool) -> String {
+    sanitize(value, single_line, false)
+}
+
+/// Git uses literal tabs as filename delimiters in unified headers.
+pub(super) fn clean_with_tabs(value: &str) -> String {
+    sanitize(value, false, true)
+}
+
+fn sanitize(value: &str, single_line: bool, keep_tabs: bool) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -41,6 +50,7 @@ pub(super) fn clean(value: &str, single_line: bool) -> String {
         if ch == '\r' && chars.peek() == Some(&'\n') { continue; }
         match ch {
             '\n' | '\r' | '\u{2028}' | '\u{2029}' => out.push(if single_line { ' ' } else { '\n' }),
+            '\t' if keep_tabs => out.push(ch),
             '\t' => out.push_str(if single_line { " " } else { "    " }),
             '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{202a}'..='\u{202e}' |
             '\u{2060}'..='\u{206f}' | '\u{61c}' | '\u{200e}' | '\u{200f}' |
@@ -165,5 +175,20 @@ impl Input {
             out.push_str(g);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clean, clean_with_tabs, fit, wrap};
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn removes_terminal_commands_and_preserves_git_delimiters_and_graphemes() {
+        let input = "\x1b]52;c;AAAA\x07\u{202e}📂\t路径";
+        assert_eq!(clean_with_tabs(input), "📂\t路径");
+        assert_eq!(clean(input, false), "📂    路径");
+        assert_eq!(wrap("中文e\u{301}", 2), ["中", "文", "e\u{301}"]);
+        assert!(fit("🧑‍💻中e\u{301}", 3).width() <= 3);
     }
 }

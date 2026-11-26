@@ -1,6 +1,13 @@
+mod detail;
+mod diff;
+mod diff_content;
+#[cfg(test)]
+mod diff_tests;
+mod palette;
 mod panel;
 #[cfg(test)]
 mod panel_tests;
+mod text;
 
 use std::env;
 use std::ffi::OsString;
@@ -25,13 +32,66 @@ use signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use wait_timeout::ChildExt;
 
-const USAGE: &str = "Usage: rex-workspace-panel panel /snapshot/root request|observer /command …";
+const USAGE: &str = "Usage: rex-workspace-panel panel|diff|task /snapshot/root [request|observer /command …]";
 const SNAPSHOT_LIMIT: u64 = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 enum Mode { Request, Observer }
+
+#[derive(Clone, Copy)]
+enum Kind { Panel, Diff, Task }
+
+impl Kind {
+    fn snapshot(self) -> &'static str {
+        match self {
+            Self::Panel => "view.json",
+            Self::Diff => "preview.json",
+            Self::Task => "task.json",
+        }
+    }
+}
+
+enum View {
+    Panel(panel::Panel),
+    Diff(diff::Diff),
+    Task(detail::Detail),
+}
+
+impl View {
+    fn receive(&mut self, snapshot: Value) {
+        match self {
+            Self::Panel(view) => view.receive(snapshot),
+            Self::Diff(view) => view.receive(snapshot),
+            Self::Task(view) => view.receive(snapshot),
+        }
+    }
+
+    fn report(&mut self, message: &str) {
+        match self {
+            Self::Panel(view) => view.report(message, true),
+            Self::Diff(view) => view.report(message, true),
+            Self::Task(view) => view.report(message, true),
+        }
+    }
+
+    fn event(&mut self, event: Event) -> Option<Value> {
+        match self {
+            Self::Panel(view) => view.event(event),
+            Self::Diff(view) => view.event(event),
+            Self::Task(view) => view.event(event),
+        }
+    }
+
+    fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
+        match self {
+            Self::Panel(view) => view.draw(frame),
+            Self::Diff(view) => view.draw(frame),
+            Self::Task(view) => view.draw(frame),
+        }
+    }
+}
 
 enum Message {
     Input(Event),
@@ -177,9 +237,10 @@ fn transport(mode: Mode, args: Vec<OsString>, events: Sender) -> io::Result<mpsc
                 let _ = ended.send(Message::Observer(diagnostic(child.wait(), stderr, "Workspace observer stopped")));
             });
             thread::spawn(move || {
-                for (action, _) in pending {
-                    if let Err(error) = action_payload(&mut input, &action) {
-                        let _ = events.send(Message::Request(Err(error.to_string()), false));
+                for (action, exit) in pending {
+                    let result = action_payload(&mut input, &action).map_err(|error| error.to_string());
+                    if exit || result.is_err() {
+                        let _ = events.send(Message::Request(result, exit));
                         break;
                     }
                 }
@@ -203,26 +264,26 @@ fn watch_sources(path: &Path, events: Sender, queued: Arc<AtomicBool>) -> notify
     Ok(watcher)
 }
 
-fn read_snapshot(snapshot: &mut Snapshot, panel: &mut panel::Panel, last_error: &mut String) -> (bool, bool) {
+fn read_snapshot(snapshot: &mut Snapshot, view: &mut View, last_error: &mut String) -> (bool, bool) {
     match snapshot.update() {
         Ok(Some(value)) if value["closed"].as_bool() == Some(true) => (false, true),
         Ok(Some(value)) => {
             last_error.clear();
-            panel.receive(value);
+            view.receive(value);
             (true, false)
         }
         Ok(None) => (false, false),
         Err(error) => {
             let error = error.to_string();
             if error == *last_error { return (false, false); }
-            panel.report(&error, true);
+            view.report(&error);
             *last_error = error;
             (true, false)
         }
     }
 }
 
-fn run(root: &Path, mode: Mode, helper_args: Vec<OsString>) -> io::Result<()> {
+fn run(kind: Kind, root: &Path, mode: Option<Mode>, helper_args: Vec<OsString>) -> io::Result<()> {
     let (events, inbox) = mpsc::channel();
     let mut signals = Signals::new([SIGHUP, SIGINT, SIGTERM])?;
     let signal_handle = signals.handle();
@@ -231,10 +292,20 @@ fn run(root: &Path, mode: Mode, helper_args: Vec<OsString>) -> io::Result<()> {
         if signals.forever().next().is_some() { let _ = signal_events.send(Message::Exit); }
     });
     let mut screen = Screen::open()?;
-    let mut snapshot = Snapshot { path: root.join("view.json"), version: None };
+    let mut view = match kind {
+        Kind::Panel => View::Panel(panel::Panel::new()),
+        Kind::Diff => {
+            let mut view = diff::Diff::new();
+            let (add, remove) = palette::query();
+            view.set_surface(add, remove);
+            View::Diff(view)
+        }
+        Kind::Task => View::Task(detail::Detail::new()),
+    };
+    let mut snapshot = Snapshot { path: root.join(kind.snapshot()), version: None };
     let queued = Arc::new(AtomicBool::new(false));
     let _watched = watch_sources(&snapshot.path, events.clone(), queued.clone()).ok();
-    let actions = transport(mode, helper_args, events.clone())?;
+    let actions = mode.map(|mode| transport(mode, helper_args, events.clone())).transpose()?;
     let input = events.clone();
     thread::spawn(move || {
         while let Ok(event) = event::read() {
@@ -247,12 +318,11 @@ fn run(root: &Path, mode: Mode, helper_args: Vec<OsString>) -> io::Result<()> {
         }
         let _ = input.send(Message::Exit);
     });
-    let mut panel = panel::Panel::new();
     let mut last_error = String::new();
     let mut closing = false;
-    if read_snapshot(&mut snapshot, &mut panel, &mut last_error).1 { return Ok(()); }
+    if read_snapshot(&mut snapshot, &mut view, &mut last_error).1 { return Ok(()); }
     let mut reconcile_at = Instant::now() + SNAPSHOT_INTERVAL;
-    screen.0.draw(|frame| panel.draw(frame))?;
+    screen.0.draw(|frame| view.draw(frame))?;
     loop {
         let remaining = reconcile_at.saturating_duration_since(Instant::now());
         let message = if remaining.is_zero() {
@@ -268,18 +338,22 @@ fn run(root: &Path, mode: Mode, helper_args: Vec<OsString>) -> io::Result<()> {
             Message::Snapshot => {
                 reconcile_at = Instant::now() + SNAPSHOT_INTERVAL;
                 queued.store(false, Ordering::Relaxed);
-                let (updated, closed) = read_snapshot(&mut snapshot, &mut panel, &mut last_error);
+                let (updated, closed) = read_snapshot(&mut snapshot, &mut view, &mut last_error);
                 if closed { break; }
                 updated
             }
             Message::Input(event) if !closing => {
-                if let Some(action) = panel.event(event) {
-                    let exit = action["type"].as_str() == Some("hide");
-                    if exit && matches!(mode, Mode::Observer) { break; }
-                    closing = exit;
-                    if actions.send((action, exit)).is_err() {
-                        if exit { break; }
-                        panel.report("Workspace observer stopped", true);
+                if let Some(action) = view.event(event) {
+                    let exit = matches!(action["type"].as_str(), Some("hide" | "close-preview"));
+                    if let Some(actions) = &actions {
+                        if action["type"].as_str() == Some("hide") && matches!(mode, Some(Mode::Observer)) { break; }
+                        closing = exit;
+                        if actions.send((action, exit)).is_err() {
+                            if exit { break; }
+                            view.report("Workspace observer stopped");
+                        }
+                    } else if exit {
+                        break;
                     }
                 }
                 true
@@ -287,16 +361,16 @@ fn run(root: &Path, mode: Mode, helper_args: Vec<OsString>) -> io::Result<()> {
             Message::Input(_) => false,
             Message::Request(result, exit) => {
                 if exit { break; }
-                if let Err(error) = result { panel.report(&error, true); true } else { false }
+                if let Err(error) = result { view.report(&error); true } else { false }
             }
             Message::Observer(error) => {
-                if read_snapshot(&mut snapshot, &mut panel, &mut last_error).1 { break; }
-                panel.report(&error, true);
+                if read_snapshot(&mut snapshot, &mut view, &mut last_error).1 { break; }
+                view.report(&error);
                 true
             }
             Message::Exit => break,
         };
-        if redraw { screen.0.draw(|frame| panel.draw(frame))?; }
+        if redraw { screen.0.draw(|frame| view.draw(frame))?; }
     }
     signal_handle.close();
     Ok(())
@@ -306,16 +380,24 @@ fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let Some(kind) = args.next() else { return Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)); };
     if kind == "--help" || kind == "-h" { println!("{USAGE}"); return Ok(()); }
-    let root = args.next().map(PathBuf::from);
-    let mode = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
+    let kind = match kind.to_str() {
+        Some("panel") => Kind::Panel,
+        Some("diff") => Kind::Diff,
+        Some("task") => Kind::Task,
+        _ => return Err(invalid()),
+    };
+    let root = args.next().map(PathBuf::from).filter(|path| path.is_absolute()).ok_or_else(invalid)?;
+    let mode_arg = args.next();
+    let mode = match mode_arg.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("request") => Some(Mode::Request),
         Some("observer") => Some(Mode::Observer),
-        _ => None,
+        None if mode_arg.is_none() && !matches!(kind, Kind::Panel) => None,
+        _ => return Err(invalid()),
     };
     let helper_args: Vec<_> = args.collect();
-    match (kind == "panel", root, mode) {
-        (true, Some(root), Some(mode)) if root.is_absolute() && helper_args.first().is_some_and(|arg| Path::new(arg).is_absolute()) =>
-            run(&root, mode, helper_args),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
+    if mode.is_some() && !helper_args.first().is_some_and(|arg| Path::new(arg).is_absolute()) {
+        return Err(invalid());
     }
+    run(kind, &root, mode, helper_args)
 }

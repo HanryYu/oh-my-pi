@@ -755,6 +755,8 @@ def activate(prefix, runtime, locations, observer=True):
             for item in sorted((resource / "lua").glob("*.lua")):
                 shutil.copy2(safe_path(item), module_stage / "lua" / item.name)
             panel = resource / "tui/main.ts"
+            # Legacy sources retain their original Bun-only or panel-only Rust
+            # dispatch. New sources use the same native binary for every view.
             if panel.is_file():
                 command = shlex.join([str(metadata["bun"]), str(panel)])
                 script = "#!/bin/sh\n"
@@ -762,6 +764,9 @@ def activate(prefix, runtime, locations, observer=True):
                     script += ('if [ "${1-}" = panel ]; then\n  exec ' +
                                shlex.quote(str(panel_executable)) + ' "$@"\nfi\n')
                 script += 'exec ' + command + ' "$@"\n'
+                write_bytes(module_stage / "tui-entry", script.encode(), 0o700)
+            elif panel_executable:
+                script = "#!/bin/sh\nexec " + shlex.quote(str(panel_executable)) + ' "$@"\n'
                 write_bytes(module_stage / "tui-entry", script.encode(), 0o700)
             original = config.read_bytes() if config.exists() else b""
             if module.exists() and (BEGIN not in original or not (module / "lua/init.lua").is_file()):

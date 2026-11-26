@@ -5,9 +5,7 @@ use ratatui::{layout::Rect, style::{Color, Modifier, Style}, Frame};
 use serde_json::{json, Value};
 use unicode_width::UnicodeWidthStr;
 
-#[path = "text.rs"]
-mod text;
-use text::{clean, fit, wrap, Input};
+use crate::text::{clean, fit, wrap, Input};
 
 const NULL: Value = Value::Null;
 
