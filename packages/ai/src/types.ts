@@ -288,6 +288,36 @@ export function shouldSendServiceTier(
 }
 
 /**
+ * Whether each account that discovery listed for `model` offers `serviceTier`,
+ * keyed by the account key of {@link Model.accountAccess}. Each account is
+ * judged by {@link shouldSendServiceTier} against its own advertised tier list
+ * instead of the model's cross-account union, so a plan-gated tier (Codex
+ * Ultrafast) is sent to, and credential selection prefers, only the accounts
+ * that hold it. `undefined` when discovery recorded no per-account tier list,
+ * leaving every account on the model-level answer.
+ */
+export function serviceTierOffersByAccount(
+	model: ServiceTierModel & Pick<Model, "accountAccess">,
+	serviceTier: ServiceTier | null | undefined,
+): Record<string, boolean> | undefined {
+	const accountAccess = model.accountAccess;
+	if (!serviceTier || !accountAccess) return undefined;
+	let reported = false;
+	const offers: Record<string, boolean> = {};
+	for (const accountKey in accountAccess) {
+		const access = accountAccess[accountKey]!;
+		reported ||= access.serviceTiers !== undefined;
+		offers[accountKey] = shouldSendServiceTier(serviceTier, {
+			provider: model.provider,
+			api: model.api,
+			identity: model.identity,
+			serviceTiers: access.serviceTiers,
+		});
+	}
+	return reported ? offers : undefined;
+}
+
+/**
  * True when `priority` will actually be realized on the wire for `model`.
  * Direct Anthropic realizes fast mode; OpenAI/Google/Fireworks emit the
  * service-tier field; OpenRouter realizes it only for its OpenAI- and
@@ -643,7 +673,8 @@ export interface StreamOptions {
 	 * prefix. Providers that keep per-conversation request controls (OpenAI
 	 * `configuration_update` effort baselines) plan the request against a copy
 	 * of that session's controls, never changing the parent's state; the Codex
-	 * backend also routes it with the parent's cache affinity (session headers).
+	 * backend and OpenCode (`x-opencode-session`) also route it with the
+	 * parent's cache affinity (session headers).
 	 */
 	parentSessionId?: string;
 	/**
@@ -709,7 +740,7 @@ export interface StreamOptions {
 	 * in the iterator while waiting for the first semantic stream event. Set to
 	 * `0` to disable both layers for this request. After the first semantic
 	 * event arrives, `streamIdleTimeoutMs` governs inter-event stalls. Falls
-	 * back to `PI_STREAM_FIRST_EVENT_TIMEOUT_MS` and then to a 100s default.
+	 * back to `PI_STREAM_FIRST_EVENT_TIMEOUT_MS` and then to a 900s default.
 	 * OpenAI-family transports additionally honor
 	 * `PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS` as the most-specific override and
 	 * floor the first-event budget at the resolved idle (per-call
@@ -728,7 +759,7 @@ export interface StreamOptions {
 	 * mid-stream stalls (broker dies, half-open socket, model produces no real
 	 * progress for too long). Set to `0` to disable. Falls back to
 	 * `PI_STREAM_IDLE_TIMEOUT_MS` (alias: `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS`)
-	 * and then to a 120s default.
+	 * and then to a 900s default.
 	 */
 	streamIdleTimeoutMs?: number;
 	/**
@@ -1388,6 +1419,8 @@ export interface AssistantMessage {
 	contextSnapshot?: ContextSnapshot;
 	retryRecovery?: AssistantRetryRecovery;
 	responseId?: string; // Provider-specific response/message identifier when the upstream API exposes one
+	/** Provider request id (Anthropic's `request-id` response header); provider support asks for it when a request is refused or fails. */
+	requestId?: string;
 	/**
 	 * Name of the upstream provider an aggregator routed this request to, as
 	 * reported in the response (e.g. OpenRouter's top-level `provider` field:
@@ -1433,6 +1466,11 @@ export interface AssistantMessage {
 	errorStatus?: number;
 	/** Structured machine-readable error classifier; see `utils/error-id.ts` for bit layout and helpers. */
 	errorId?: number;
+	/**
+	 * True when the agent loop ended the turn with this error itself (for example, after the model
+	 * kept missing a soft tool requirement), so no provider request failed.
+	 */
+	errorFromAgentLoop?: boolean;
 	/**
 	 * Stable identifiers for request features the provider silently dropped
 	 * during this turn (e.g. `"priority"`). Set when a server-side rejection
@@ -1791,7 +1829,10 @@ export interface Context {
 	systemPrompt?: string[];
 	messages: Message[];
 	tools?: Tool[];
-	/** Definitions of tools the transcript's latest Anthropic request declared but that are no longer in `tools`; only the Anthropic provider reads it. */
+	/**
+	 * Definitions of declared tools that are not in `tools`: those the transcript's latest Anthropic request declared,
+	 * or, before any request declared tools, those that may become active later. Only the Anthropic provider reads it.
+	 */
 	inactiveTools?: Tool[];
 }
 
