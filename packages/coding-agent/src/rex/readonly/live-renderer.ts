@@ -82,7 +82,7 @@ export class NativeStreamView {
       }
       if (!card) {
         const component = read ? this.#presenter.presentReadGroup() : this.#presenter.presentToolCall({
-          name, args, id: call.id, cwd: this.context.viewSession.sessionManager.getCwd(),
+          name, args, tool: undefined, id: call.id, cwd: this.context.viewSession.sessionManager.getCwd(),
         });
         card = { id: call.id, kind, component };
         this.#cards.set(index, card);

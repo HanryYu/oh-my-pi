@@ -65,7 +65,9 @@ class UpdateTests(unittest.TestCase):
         self.fork = self.base / "fork"
         rex.git(None, "clone", "--no-hardlinks", self.upstream, self.fork)
         rex.git(self.fork, "checkout", "-b", "rex")
-        shutil.copytree(ROOT / rex.RESOURCE, self.fork / rex.RESOURCE)
+        # Dependency/compiler caches are not source inputs to these Git fixtures.
+        shutil.copytree(ROOT / rex.RESOURCE, self.fork / rex.RESOURCE,
+                        ignore=shutil.ignore_patterns("node_modules", "target", "__pycache__"))
         feature = json.loads((ROOT / rex.MANIFEST).read_text())
         feature["initialBase"] = {"tag": "v1.0.0", "commit": self.base_commit}
         (self.fork / rex.MANIFEST).write_text(json.dumps(feature))
