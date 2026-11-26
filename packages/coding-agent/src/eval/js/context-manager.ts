@@ -59,7 +59,6 @@ export interface VmRunState {
 	/** Captured per run, including cells that outlive the user turn. */
 	parentToolCallId?: string;
 	signal?: AbortSignal;
-	parentToolCallId?: string;
 	onText?: (chunk: string) => void;
 	onDisplay?: (output: EvalDisplayOutput) => void;
 	/** Shows the user `out://` replies of the run's bridged tool calls; absent, those calls are refused. */
@@ -868,7 +867,6 @@ async function handleToolCall(session: JsSession, msg: Extract<WorkerOutbound, {
 	pending.toolCalls.set(msg.id, ctrl);
 	try {
 		const value = await callSessionTool(msg.name, msg.args, {
-			parentToolCallId: pending.runState.parentToolCallId,
 			session: pending.toolSession,
 			parentToolCallId: pending.runState.parentToolCallId,
 			signal: ctrl.signal,

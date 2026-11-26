@@ -22,7 +22,6 @@ import type { JsStatusEvent } from "./shared/types";
 import { cfgEvalAutoProvision } from "../settings";
 
 export interface JsExecutorOptions {
-	parentToolCallId?: string;
 	cwd?: string;
 	timeoutMs?: number;
 	deadlineMs?: number;
@@ -185,7 +184,6 @@ export async function executeJs(code: string, options: JsExecutorOptions): Promi
 			filename,
 			timeoutMs: runtimeTimeoutMs ?? options.idleTimeoutMs,
 			runState: {
-				parentToolCallId: options.parentToolCallId,
 				signal,
 				onReply: options.onReply,
 				parentToolCallId: options.parentToolCallId,

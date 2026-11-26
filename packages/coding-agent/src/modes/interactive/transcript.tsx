@@ -103,6 +103,16 @@ export interface DisplayFlags {
 	readonly readPreview: Signal<boolean>;
 }
 
+/** Read-only session capabilities the transcript presenters actually consume. */
+export interface TranscriptPresenterSession {
+	readonly sessionManager: Pick<AgentViewSession["sessionManager"], "getCwd">;
+	hasBuiltInTool(name: string): boolean;
+	readonly extensionRunner?: Pick<
+		NonNullable<AgentViewSession["extensionRunner"]>,
+		"getAssistantTextRenderers" | "getAssistantThinkingRenderers"
+	>;
+}
+
 /** What the presenter needs from the interactive mode. */
 export interface PresenterHost {
 	/**
@@ -110,7 +120,7 @@ export interface PresenterHost {
 	 * (none: no scrollback), and where a block opens a page of its own (a bash card's inspector).
 	 */
 	readonly shell: Pick<Shell, "transcript" | "host" | "overlays" | "size">;
-	readonly viewSession: AgentViewSession;
+	readonly viewSession: TranscriptPresenterSession;
 	readonly display: DisplayFlags;
 	/** The `pendingShell` slot's runs. */
 	readonly pendingShellRuns: ViewList;

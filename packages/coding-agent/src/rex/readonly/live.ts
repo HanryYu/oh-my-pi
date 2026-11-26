@@ -2,10 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
-import type { ToolExecutionHandle } from "@oh-my-pi/pi-tui/chat/tool-execution";
+import type { ToolCallResult } from "../../ui/transcript/tool-block";
 import { object, privateJson, type SourceSelection } from "./security";
 
-type ToolResult = Parameters<ToolExecutionHandle["updateResult"]>[0];
+type ToolResult = ToolCallResult;
 export interface LiveAssistant {
   streamId: string;
   ended: boolean;

@@ -901,7 +901,6 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				let result: ExecutorBackendResult;
 				try {
 					result = await backend.execute(cell.code, {
-						parentToolCallId: options.parentToolCallId,
 						cwd: session.cwd,
 						sessionId,
 						parentToolCallId: options.parentToolCallId,

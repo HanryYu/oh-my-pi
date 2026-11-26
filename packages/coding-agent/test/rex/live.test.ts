@@ -2,10 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { LiveState } from "../../src/rex/readonly/live";
 import type { SourceSelection } from "../../src/rex/readonly/security";
+import { NativeStreamView } from "../../src/rex/readonly/live-renderer";
+import { Settings } from "../../src/config/settings";
+import { signal } from "@oh-my-pi/pi-tui";
+import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
+import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import type { DisplayFlags, PresenterHost } from "../../src/modes/interactive/transcript";
+import { Shell, Transcript, ViewList } from "../../src/ui/shell";
+import { toolPresenter } from "../../src/ui/tools/registry";
+import "../../src/ui/styles";
 import { sameMessageContent as same, sessionMessagePersistenceKey as identity } from "../../src/session/turn-persistence";
 
 const fixtures: string[] = [];
@@ -100,4 +110,101 @@ test("partial JSON arguments survive unmodified transport metadata", () => {
   state.publish({ assistant: { streamId: "s", ended: false, message: native, partialArgs: [{ index: 0, json }] } });
   state.live.poll(state.selection);
   expect(state.live.activeAssistant?.partialArgs).toEqual([{ index: 0, json }]);
+});
+
+/** A renderer-only host: no AgentSession, model/auth registry or executable tool. */
+function streamView() {
+  const shell = new Shell();
+  const display: DisplayFlags = {
+    toolOutputExpanded: signal(false),
+    hideToolActivity: signal(false),
+    hideThinking: signal(false),
+    proseOnlyThinking: signal(true),
+    expandThinkingBlocks: signal(false),
+    showImages: signal(false),
+    renderSvg: signal(false),
+    renderEmbeds: signal(false),
+    figureCell: signal(undefined),
+    tableCharts: () => false,
+    shellVisualization: signal(false),
+    mcpMarkdown: signal(false),
+    readPreview: signal(true),
+  };
+  const host: PresenterHost = {
+    shell: { transcript: new Transcript(), host: undefined, overlays: shell.overlays, size: shell.size },
+    display,
+    viewSession: {
+      sessionManager: { getCwd: () => "/readonly" },
+      hasBuiltInTool: name => toolPresenter(name) !== undefined,
+    },
+    pendingShellRuns: new ViewList(),
+    linkTargets: () => new Map(),
+    messages: {
+      expanded: display.toolOutputExpanded,
+      activityVisible: () => true,
+      advisorCollapsedLines: () => 3,
+      renderer: () => undefined,
+      onRenderError: (_type, error) => { throw error; },
+      imageLinks: () => undefined,
+      skillPath: () => undefined,
+      actions: () => false,
+      hour12: () => undefined,
+      promptZones: () => false,
+      magicKeywords: () => [],
+      onUserAction: () => { throw new Error("Unexpected writable action"); },
+    },
+  };
+  const view = new NativeStreamView(host, Settings.isolated({ "display.smoothStreaming": false }));
+  const text = () => view.blocks().flatMap(block => renderBlock(block.node, 100, { theme: currentTheme() }).rows).map(stripVTControlCharacters).join("\n");
+  return { view, display, text, dispose: () => { view.reset(); host.shell.transcript.clear(); shell.surface.dispose(); } };
+}
+
+test("19.2 stream presents actual reply/tool blocks in timeline order and follows expansion", () => {
+  const state = streamView();
+  try {
+    const native = message("before-tool");
+    native.content.push(
+      { type: "toolCall", id: "call-native", name: "fixture_tool", arguments: { input: "do not execute" } },
+      { type: "text", text: "after-tool" },
+    );
+    const partial = { content: [{ type: "text", text: Array.from({ length: 30 }, (_, index) => `result-row-${index}`).join("\n") }] };
+    state.view.update({ streamId: "s", ended: false, message: native, partialArgs: [] }, [
+      { toolCallId: "call-native", toolName: "fixture_tool", args: {}, partialResult: partial, ended: false },
+    ], new Map());
+    const compact = state.text();
+    expect(compact.indexOf("before-tool")).toBeLessThan(compact.indexOf("result-row-0"));
+    expect(compact.indexOf("result-row-0")).toBeLessThan(compact.indexOf("after-tool"));
+    expect(compact).not.toContain("result-row-29");
+    state.display.toolOutputExpanded.set(true);
+    expect(state.text()).toContain("result-row-29");
+    state.view.reset();
+    expect(state.view.blocks()).toEqual([]);
+    expect(state.view.container.length).toBe(0);
+  } finally { state.dispose(); }
+});
+
+test("19.2 stream uses read-group content rendering rather than a text-only summary", () => {
+  const state = streamView();
+  try {
+    const native = message("");
+    native.content = [{ type: "toolCall", id: "read-native", name: "read", arguments: { path: "/readonly/file.ts" } }];
+    state.view.update({ streamId: "s", ended: false, message: native, partialArgs: [] }, [
+      { toolCallId: "read-native", toolName: "read", args: { path: "/readonly/file.ts" }, result: { content: [{ type: "text", text: "const visibleReadBody = true;" }] }, ended: true },
+    ], new Map());
+    expect(state.text()).toContain("visibleReadBody");
+    expect(state.text()).toContain("file.ts");
+  } finally { state.dispose(); }
+});
+
+test("19.2 streamed result replies disappear only when the matching durable reply exists", () => {
+  const state = streamView();
+  try {
+    const tool = { toolCallId: "reply-native", toolName: "fixture_tool", args: {}, partialResult: { content: [], details: { replies: ["live reply body"] } }, ended: false };
+    state.view.update(undefined, [tool], new Map());
+    expect(state.text()).toContain("live reply body");
+    state.view.update(undefined, [tool], new Map([["reply-native", ["different durable reply"]]]));
+    expect(state.text()).toContain("live reply body");
+    state.view.update(undefined, [tool], new Map([["reply-native", ["live reply body"]]]));
+    expect(state.view.blocks()).toEqual([]);
+  } finally { state.dispose(); }
 });

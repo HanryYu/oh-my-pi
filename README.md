@@ -51,7 +51,7 @@ rex-omp rollback
 
 Installations from before path-link support, or whose updater fails with `could not fetch ... from promisor remote`, need one bootstrap from the corrected checkout: run `git pull --ff-only`, then `python3 scripts/rex.py update`. Subsequent updates use `rex-omp update` normally. Failed candidates leave the active runtime intact; do not delete it to recover an update.
 
-Updates merge the fork's `rex` branch with an official stable release in a candidate checkout. Frozen dependencies, matching native bindings, task-attribution/readonly regressions and CLI checks must pass before activation. Conflicts or failed checks leave the current runtime active and report an error. This is a maintained fork, not a guarantee that future upstream changes will merge without intervention.
+Updates merge the fork's `rex` branch with an official stable release in a candidate checkout. Frozen dependencies, matching native bindings, readonly-renderer typechecking, task-attribution/readonly regressions and CLI checks must pass before activation. Conflicts or failed checks leave the current runtime active and report an error. This is a maintained fork, not a guarantee that future upstream changes will merge without intervention.
 
 To preserve unpublished local changes, run `rex-omp update --fork "$PWD" --fork-branch rex` from the clean, committed canonical checkout. Future updates then use that checkout. Switch back with `--fork https://github.com/HanryYu/oh-my-pi.git` only after the public fork contains those commits.
 

@@ -54,7 +54,6 @@ const NO_REPLY_SINK =
 export type { JsStatusEvent } from "./shared/types";
 
 export interface ToolBridgeOptions {
-	parentToolCallId?: string;
 	session: ToolSession;
 	parentToolCallId?: string;
 	signal?: AbortSignal;

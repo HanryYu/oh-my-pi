@@ -405,6 +405,10 @@ def behavior_validation(runtime, bun, version):
     with tempfile.TemporaryDirectory(prefix="rex-validate-", dir="/tmp") as temporary:
         home = Path(temporary)
         environment = validation_environment(runtime, home)
+        # --help does not import the renderer; resolve the actual readonly UI before activation.
+        run([bun, "check", "--no-script", "--all", "--threads=4",
+             "packages/coding-agent/src/rex/readonly/runtime.ts"],
+            cwd=source, env=environment, timeout=300)
         run([bun, "test", *TESTS], cwd=source, env=environment, timeout=900)
         output = run([bun, source / CLI, "--version"], cwd=source, env=environment, timeout=60)
         if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", output):
@@ -418,7 +422,7 @@ def behavior_validation(runtime, bun, version):
         if any(path.name in ("agent.db", "settings.json", "settings.yml", "settings.yaml") or
                path.suffix == ".jsonl" for path in created):
             raise RexError("Readonly help unexpectedly initialized account/session configuration")
-    return {"tests": list(TESTS), "versionSmoke": output, "readonlyHelp": True}
+    return {"tests": list(TESTS), "readonlyTypecheck": True, "versionSmoke": output, "readonlyHelp": True}
 
 
 def launcher_bytes(prefix, runtime, active=False):

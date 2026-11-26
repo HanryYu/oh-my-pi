@@ -14,7 +14,6 @@ import { bridgeValueFromToolResult, callSessionTool, type JsStatusEvent } from "
 import type { EvalShadowCellSession } from "../speculation/cell-session";
 
 export interface PyToolBridgeEntry {
-	parentToolCallId?: string;
 	toolSession: ToolSession;
 	/**
 	 * Turn-cancel handed to the tool implementation. Raw and never deferred, so
@@ -129,7 +128,6 @@ async function callSessionToolPromptOnAbort(
 		if (claimed) return bridgeValueFromToolResult(name, args, claimed, entry.emitStatus);
 	}
 	const call = callSessionTool(name, args, {
-		parentToolCallId: entry.parentToolCallId,
 		session: entry.toolSession,
 		parentToolCallId: entry.parentToolCallId,
 		signal: entry.signal,
