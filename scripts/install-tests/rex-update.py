@@ -89,13 +89,15 @@ class UpdateTests(unittest.TestCase):
             destination.write_text(json.dumps({"name": name, "version": version}))
         (source / "package.json").write_text(json.dumps({"private": True}))
 
-    def retained(self, label):
+    def retained(self, label, runtime_only=False):
         """Activation fixture: a retained tree, not a claimed validated install."""
         runtime, commit = rex.checkout_candidate(self.prefix, self.fork, branch="rex")
         metadata = {"schema": 1, "id": runtime.name, "commit": commit, "version": "1.0.0",
                     "fork": {"remote": str(self.fork), "branch": "rex"}, "bun": sys.executable,
                     "upstream": {"remote": str(self.upstream), "tag": "v1.0.0", "commit": self.base_commit},
                     "testFixture": label}
+        if runtime_only:
+            metadata["runtimeOnlyUpdater"] = 1
         executable = runtime / "path-link-handler"
         rex.write_bytes(executable, ("handler fixture " + label).encode(), 0o700)
         metadata["pathLinkHandler"] = {"path": executable.name,
@@ -229,6 +231,41 @@ class UpdateTests(unittest.TestCase):
             # Fork-only history must still be retrievable from origin.
             self.assertEqual(int(rex.git(source, "cat-file", "-s", blob)),
                              len(b"retired release asset\n" * 50000))
+
+    def independent_old(self):
+        old = self.install_old()
+        self.launcher.write_bytes(b"#!/bin/sh\n# independently managed Rex Sidebar\n")
+        self.config.write_bytes(b"-- independent Rex Sidebar\n")
+        shutil.rmtree(self.base / "rex" / rex.MODULE)
+        return old
+
+    def test_runtime_only_switch_and_legacy_rollback_preserve_independent_sidebar(self):
+        old = self.independent_old()
+        integration = (self.config.read_bytes(), self.launcher.read_bytes())
+        new = self.retained("native-manager", runtime_only=True)
+        rex.activate(self.prefix, new, self.locations, runtime_only=True)
+        native = self.prefix / "bin/rex-omp"
+        info = json.loads(rex.run([native, "fork-info"]))
+        self.assertEqual(info["state"]["active"], new.name)
+        self.assertTrue(info["state"]["runtimeOnly"])
+        with redirect_stdout(io.StringIO()):
+            rex.main(["rollback", "--prefix", str(self.prefix), "--runtime", old.name])
+        info = json.loads(rex.run([native, "fork-info"]))
+        self.assertEqual(info["state"]["active"], old.name)
+        self.assertEqual(info["state"]["runtimeManager"], new.name)
+        self.assertEqual((self.config.read_bytes(), self.launcher.read_bytes()), integration)
+        self.assertFalse((self.base / "rex" / rex.MODULE).exists())
+
+    def test_runtime_only_registration_failure_restores_previous_native_installation(self):
+        self.independent_old()
+        before = self.snapshot()
+        new = self.retained("native-manager", runtime_only=True)
+        self.registration.side_effect = [rex.RexError("registration failed"), None]
+        with self.assertRaisesRegex(rex.RexError, "registration failed"):
+            rex.activate(self.prefix, new, self.locations, runtime_only=True)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.prefix / "bin/rex-omp").exists())
+        self.assertFalse((self.base / "rex" / rex.MODULE).exists())
 
     def test_activation_and_rollback_keep_previous_runtime_and_open_files_intact(self):
         old = self.install_old()

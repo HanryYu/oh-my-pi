@@ -55,6 +55,8 @@ Updates merge the fork's `rex` branch with an official stable release in a candi
 
 To preserve unpublished local changes, run `rex-omp update --fork "$PWD" --fork-branch rex` from the clean, committed canonical checkout. Future updates then use that checkout. Switch back with `--fork https://github.com/HanryYu/oh-my-pi.git` only after the public fork contains those commits.
 
+With an independently managed `rex-sidebar`, bootstrap using `python3 scripts/rex.py update --runtime-only --fork "$PWD" --fork-branch rex`. This switches only private OMP state, its native launcher and path-link receiver; it does not reinstall the sidebar, rewrite Rex configuration or replace global wrappers. Point the sidebar's `--omp-bin` at `~/.local/share/rex-omp/bin/rex-omp`. Later updates and rollbacks retain this mode and keep a capable updater when selecting an older runtime. User extensions must match the selected OMP API; runtime rollback does not change them.
+
 The shared Rex skill/session hook does not require this fork. Before switching the interactive CLI back to official OMP, check that it also supports the workspace sidebar, current-task agent ownership, read-only details and source-host path links.
 
 Runtimes are immutable. Existing OMP sessions retain their source files; rollback selects a previously activated runtime. Hiding or replacing the observer does not cancel agents or stop development servers. Official OMP remains available at its original installation path and can be updated separately.

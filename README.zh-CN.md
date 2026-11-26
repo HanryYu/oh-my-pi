@@ -47,6 +47,8 @@ rex-omp rollback
 
 本地有尚未发布的改动时，在已提交且干净的规范源码目录执行 `rex-omp update --fork "$PWD" --fork-branch rex`，避免更新时丢失这些改动。之后更新会继续使用该源码目录；只有公开 fork 已包含这些提交后，才用 `--fork https://github.com/HanryYu/oh-my-pi.git` 切回公开来源。
 
+侧栏已由独立 `rex-sidebar` 管理时，先执行 `python3 scripts/rex.py update --runtime-only --fork "$PWD" --fork-branch rex`。此模式只切换私有 OMP 状态、原生入口和路径链接接收器，不重装侧栏、不改 Rex 配置或全局 wrapper。将侧栏的 `--omp-bin` 指向 `~/.local/share/rex-omp/bin/rex-omp`；之后更新和回退保持此模式，回退旧运行时仍保留可用的升级器。用户扩展须匹配所选 OMP API，运行时回退不会改动它们。
+
 共享的 Rex skill/session hook 不依赖 fork。切回官方 OMP 的交互入口前，还需确认官方已支持侧栏、当前任务的 agent 归属、只读详情及来源主机路径链接。
 
 运行目录不可变，旧会话仍保留自己的源码；回退选择之前已启用的版本。关闭或替换观察器不会取消 agent 或停止开发服务。官方 OMP 保留在原安装路径，可独立更新。

@@ -560,7 +560,8 @@ def prepare_candidate(prefix, origin, bun=None, upstream=UPSTREAM, upstream_vers
                     "version": official["version"], "commit": git(source, "rev-parse", "HEAD"),
                     "forkCommit": fork_commit, "fork": {"remote": str(origin), "branch": branch or BRANCH},
                     "upstream": official, "bun": private_bun, "native": native, "validation": evidence,
-                    "pathLinkHandler": handler, "nativePanel": panel}
+                    "pathLinkHandler": handler, "nativePanel": panel,
+                    "runtimeOnlyUpdater": feature.get("runtimeOnlyUpdater", 0)}
         write_bytes(runtime / "rex-omp", launcher_bytes(prefix, runtime), 0o700)
         # Publish ready only after the complete gate; failed candidates are private.
         json_write(runtime / "runtime.json", metadata)
@@ -714,7 +715,58 @@ def apply_transaction(plans, finish=None, restore=None):
         raise
 
 
-def activate(prefix, runtime, locations, observer=True):
+def activate_runtime(prefix, runtime, locations):
+    """Switch native OMP without taking ownership of an independently managed sidebar."""
+    _, metadata = ready_runtime(prefix, runtime.name)
+    handler = link_handler(runtime, metadata)
+    native_bin = private_directory(prefix / "bin") / "rex-omp"
+    state_backups = private_directory(prefix / "state-backups")
+    app = safe_path(prefix / LINK_APP)
+    check_launcher(native_bin, prefix)
+    check_link_app(app, prefix)
+    with locks([Path(locations["binDir"]) / ".rex-omp-install.lock"]):
+        current = load_state(prefix)
+        manager_id = runtime.name if metadata.get("runtimeOnlyUpdater") == 1 else current.get("runtimeManager")
+        if not manager_id:
+            raise RexError("A runtime-only capable manager must be installed before this rollback")
+        manager, manager_metadata = ready_runtime(prefix, manager_id)
+        if manager_metadata.get("runtimeOnlyUpdater") != 1:
+            raise RexError("The retained runtime manager does not support independent sidebars")
+        previous = current["active"] if current["active"] != runtime.name else current.get("previous")
+        state = {"schema": 1, "active": runtime.name, "previous": previous,
+                 "activatedAt": datetime.now(timezone.utc).isoformat(), "installation": locations,
+                 "runtimeOnly": True, "runtimeManager": manager.name}
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + "-" + uuid.uuid4().hex[:8]
+        state_stage = state_backups / (".staging-state-" + stamp)
+        native_stage = state_backups / (".staging-native-" + stamp)
+        stages = [state_stage, native_stage]
+        try:
+            json_write(state_stage, state)
+            write_bytes(native_stage, launcher_bytes(prefix, manager, active=True), 0o700)
+            plans = [(prefix / "active.json", state_stage, state_backups / ("active-" + stamp + ".json")),
+                     (native_bin, native_stage, state_backups / ("native-" + stamp))]
+            if handler:
+                app_stage = Path(tempfile.mkdtemp(prefix=".staging-links-", dir=state_backups))
+                stages.append(app_stage)
+                stage_link_app(app_stage, handler, runtime)
+                plans.append((app, app_stage, state_backups / ("path-links-" + stamp + ".app")))
+            def finish():
+                if handler:
+                    register_link_app(app)
+            def restore():
+                if handler:
+                    register_link_app(app, unregister=not app.exists())
+            apply_transaction(plans, finish=finish, restore=restore)
+            return state
+        finally:
+            for stage in stages:
+                if stage.exists():
+                    remove_owned(stage)
+
+
+def activate(prefix, runtime, locations, observer=True, runtime_only=False):
+    if runtime_only:
+        return activate_runtime(prefix, runtime, locations)
     _, metadata = ready_runtime(prefix, runtime.name)
     handler = link_handler(runtime, metadata)
     panel_executable = native_panel(runtime, metadata)
@@ -842,6 +894,9 @@ def manager_parser():
     for name in ("install", "update", "rollback", "fork-info"):
         command = commands.add_parser(name)
         command.add_argument("--prefix", type=Path, default=prefix)
+        if name in ("update", "rollback"):
+            command.add_argument("--runtime-only", action="store_true",
+                                 help="Update native OMP without changing the independent Rex Sidebar")
         if name in ("install", "update"):
             command.add_argument("--bun", type=Path)
             command.add_argument("--upstream", default=None)
@@ -928,6 +983,7 @@ def main(argv=None):
     private_directory(prefix / "runtimes")
     with locks([prefix / "install.lock"]):
         current = load_state(prefix, required=args.command != "install")
+        runtime_only = getattr(args, "runtime_only", False) or bool(current and current.get("runtimeOnly"))
         if args.command == "fork-info":
             runtime, metadata = ready_runtime(prefix, current["active"])
             print(json.dumps({"schema": 1, "prefix": str(prefix), "state": current, "runtime": metadata,
@@ -938,7 +994,7 @@ def main(argv=None):
             if not identifier:
                 raise RexError("There is no previous validated runtime to roll back to")
             runtime, _ = ready_runtime(prefix, identifier)
-            state = activate(prefix, runtime, current["installation"])
+            state = activate(prefix, runtime, current["installation"], runtime_only=runtime_only)
         else:
             if args.command == "install":
                 source = safe_path(args.source)
@@ -966,7 +1022,7 @@ def main(argv=None):
                 runtime = prepare_candidate(prefix, args.fork or active["fork"]["remote"], bun=args.bun or active["bun"],
                                             upstream=upstream, upstream_version=args.upstream_version,
                                             branch=args.fork_branch or active["fork"]["branch"], native_dir=args.native_dir)
-            state = activate(prefix, runtime, locations)
+            state = activate(prefix, runtime, locations, runtime_only=runtime_only)
         print(json.dumps({"active": state["active"], "previous": state.get("previous"), "prefix": str(prefix)}))
     return 0
 
