@@ -4,10 +4,9 @@
  * Reads arrive split anywhere (SSH, tmux and PTYs chunk without regard for
  * escape boundaries), so every family — CSI, SS3, OSC, DCS, APC, PM/SOS,
  * ESC-prefixed Alt chords, legacy X10 mouse — is reassembled across reads.
- * Ambiguous heads resolve on timers: a lone ESC is the Escape key after
- * `keyTimeout`; partial key sequences flush after `sequenceTimeout`; heads
- * only a terminal sends (private CSI reports, SGR mouse, reply strings) are
- * held much longer and never leak as typed text.
+ * Ambiguous key heads resolve quickly. Once a CSI has parameters, or Kitty
+ * disambiguates Escape and Alt+[ from the CSI introducer, give the rest of the
+ * sequence the longer `reportTimeout` window rather than treating a delayed tail as text.
  *
  * Also handled here because they need the raw read boundaries:
  * - bracketed paste, delivered whole, with TSP messages routed out of it, a
@@ -33,7 +32,7 @@ export interface TokenSink {
 
 export interface TokenizerOptions {
 	readonly clock?: Clock;
-	/** Lone ESC and ESC + introducer. */
+	/** Ambiguous legacy heads such as lone ESC and ESC + introducer. */
 	readonly keyTimeout?: number;
 	/**
 	 * How long a read holding a line break waits for the rest of an unbracketed paste, counted from
@@ -41,9 +40,9 @@ export interface TokenizerOptions {
 	 * what the Enter opened.
 	 */
 	readonly burstTimeout?: number;
-	/** Partial key sequences (`CSI 1;5`). */
+	/** Partial ambiguous heads such as meta-prefixed keys and possible string replies. */
 	readonly sequenceTimeout?: number;
-	/** Heads only a terminal sends (private CSI, mouse); also a lone ESC under the kitty protocol. */
+	/** Partial CSI sequences, including ESC and the CSI introducer under the Kitty keyboard protocol. */
 	readonly reportTimeout?: number;
 	/** Paste inactivity watchdog (a lost `CSI 201~`). */
 	readonly pasteTimeout?: number;
@@ -81,8 +80,6 @@ type Match =
  * applied as is and the stray `t` that follows is swallowed.
  */
 const IN_BAND_BODY = /^\x1b\[48;\d+;\d+;\d+;\d+$/;
-/** A head that can only be an in-band resize report (a kitty key `CSI 48;mods u` has at most three fields). */
-const IN_BAND_HEAD = /^\x1b\[48;\d+;\d+;\d*/;
 /** How long after a terminator-less body a lone `t` is still its terminator. */
 const IN_BAND_TERMINATOR_GRACE_MS = 150;
 
@@ -572,10 +569,9 @@ export class InputTokenizer {
 			}
 			timeout = kind === "maybe" ? this.#sequenceTimeout : this.#keyTimeout;
 		} else if (head[1] === "[") {
-			if (head.length === 2) timeout = this.#keyTimeout;
-			else
-				timeout =
-					"<?>=".includes(head[2]!) || IN_BAND_HEAD.test(head) ? this.#reportTimeout : this.#sequenceTimeout;
+			// A bare CSI is Alt+[ only in the legacy encoding. Beyond that ambiguous head,
+			// keys and terminal reports need the same window to finish across PTY reads.
+			timeout = this.kitty || head.length > 2 ? this.#reportTimeout : this.#keyTimeout;
 		} else {
 			timeout = this.#keyTimeout;
 		}

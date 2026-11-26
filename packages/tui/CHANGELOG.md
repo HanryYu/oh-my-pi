@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Reassemble modified key and mouse sequences across delayed terminal reads so their tails do not enter the editor as text.
+
 ## [19.2.1] - 2026-11-25
 
 ### Breaking Changes

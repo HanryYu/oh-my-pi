@@ -142,13 +142,15 @@ describe("InputTokenizer timeouts", () => {
 		expect(seqs).toEqual(["\x1b", "\x1b[<35;22;17M"]);
 	});
 
-	it("flushes a partial key sequence after the sequence timeout", () => {
-		const { seqs, feed, clock } = setup({ sequenceTimeout: 100 });
+	it("flushes an incomplete CSI at the report timeout without holding subsequent text", () => {
+		const { seqs, feed, clock } = setup({ reportTimeout: 1000 });
 		feed("\x1b[1;5");
-		clock.advance(99);
+		clock.advance(999);
 		expect(seqs).toEqual([]);
 		clock.advance(1);
 		expect(seqs).toEqual(["\x1b[1;5"]);
+		feed("x");
+		expect(seqs).toEqual(["\x1b[1;5", "x"]);
 	});
 
 	it("holds a split SGR mouse report past the key timeouts", () => {
@@ -174,7 +176,7 @@ describe("InputTokenizer timeouts", () => {
 		expect(seqs).toEqual(["\x1b[?62", "\x1b[A"]);
 	});
 
-	it("flushes ESC [ alone as an Alt chord head", () => {
+	it("flushes a legacy ESC [ alone promptly as an Alt chord", () => {
 		const { seqs, feed, clock } = setup();
 		feed("\x1b[");
 		clock.advance(20);

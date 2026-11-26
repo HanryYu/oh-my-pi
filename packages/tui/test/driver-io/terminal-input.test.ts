@@ -276,6 +276,50 @@ describe("ProcessTerminalInput keyboard negotiation", () => {
 	});
 });
 
+describe("ProcessTerminalInput delayed CSI input", () => {
+	it.each([
+		["modifyOtherKeys", false, "\x1b[27", ";5;13~"],
+		["Kitty", true, "\x1b[13", ";5u"],
+	] as const)(
+		"decodes a delayed %s Ctrl+Enter as one key without inserting its tail",
+		async (_protocol, kitty, head, tail) => {
+			const h = setup();
+			const started = h.input.start();
+			if (kitty) h.feed("\x1b[?0u");
+			h.settle();
+			await started;
+
+			h.feed(head);
+			h.clock.advance(150);
+			h.feed(`${tail}x`);
+			expect(h.received).toEqual([
+				{ type: "key", key: { id: "ctrl+enter", kind: "press", raw: head + tail } },
+				{ type: "key", key: { id: "x", kind: "press", raw: "x", text: "x" } },
+			]);
+		},
+	);
+
+	it("reassembles a delayed SGR mouse report under Kitty and still delivers real Escape and Alt+[", async () => {
+		const h = setup();
+		const started = h.input.start();
+		h.feed("\x1b[?0u");
+		h.settle();
+		await started;
+
+		h.feed("\x1b[27u", "\x1b[91;3u");
+		expect(h.received.map(event => (event.type === "key" ? event.key.id : event.type))).toEqual(["escape", "alt+["]);
+		h.received.length = 0;
+
+		h.feed("\x1b[");
+		h.clock.advance(55);
+		h.feed("<0;4;5Mx");
+		expect(h.received).toEqual([
+			{ type: "mouse", mouse: { action: "press", button: "left", row: 4, col: 3, mods: [] } },
+			{ type: "key", key: { id: "x", kind: "press", raw: "x", text: "x" } },
+		]);
+	});
+});
+
 describe("ProcessTerminalInput probe replies", () => {
 	it("consumes every reply, split byte by byte, without leaking input", async () => {
 		const h = setup();
