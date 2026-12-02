@@ -23,6 +23,11 @@
     "packages/coding-agent/test/rex/live.test.ts",
     "packages/coding-agent/test/eval/agent-bridge.test.ts",
     "packages/coding-agent/test/eval/eval-parent-tool-call-id.test.ts",
-    "packages/coding-agent/test/task/parked-subagent-prewalk-revive.test.ts"
+    "packages/coding-agent/test/task/parked-subagent-prewalk-revive.test.ts",
+    "packages/coding-agent/test/discovery/builtin-home-walkup.test.ts",
+    "packages/coding-agent/test/thread/integrations.test.ts",
+    "packages/coding-agent/test/modes/controllers/move-command.test.ts",
+    "packages/tui/test/driver-io/tokenizer.test.ts",
+    "packages/tui/test/driver-io/terminal-input.test.ts"
   ]
 }
