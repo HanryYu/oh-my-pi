@@ -330,11 +330,11 @@ describe("MCP tool views a worker opened on main", () => {
 
 	afterEach(() => releaseAll(releases), EXIT_TIMEOUT_MS);
 
-	/** A fixture worker running `services`; teardown stops it unless the case already did. */
+	/** A fixture worker with runtime storage; teardown stops it unless the case already did. */
 	async function startWorker(services: ThreadService[]): Promise<ServiceWorker<IntegrationsProbe>> {
 		const started = await startServiceWorker<IntegrationsProbe>(
 			new URL("../fixtures/integrations-worker.ts", import.meta.url),
-			services,
+			[...services, runtimeThreadService],
 		);
 		let stopping: Promise<void> | undefined;
 		const stop = (): Promise<void> => {
@@ -384,7 +384,6 @@ describe("MCP tool views a worker opened on main", () => {
 				authService,
 				agentsThreadService,
 				integrationsThreadService,
-				runtimeThreadService,
 			]);
 			// As a subagent's spawn does, the worker opens the session's MCP view on main, then the session.
 			const { key, scope } = await worker.probe.openAgentSession(agentId, registry);
