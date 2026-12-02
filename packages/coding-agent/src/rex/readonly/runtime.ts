@@ -26,7 +26,7 @@ import { Settings } from "../../config/settings";
 import { all as allSettings } from "../../config/registry";
 import {
   cfgThemeDark, cfgThemeLight, cfgSymbolPreset, cfgColorBlindMode,
-  cfgDisplayHideToolActivity, cfgTerminalShowImages, cfgDisplayAdvisorCollapsedLines,
+  cfgDisplayToolActivity, cfgTerminalShowImages, cfgDisplayAdvisorCollapsedLines,
   cfgDisplayShellVisualization, cfgTuiRenderSvg, cfgTuiRenderEmbeds,
 } from "../../modes/settings";
 import { cfgMcpRenderMarkdownResults } from "../../mcp/settings";
@@ -95,6 +95,7 @@ export async function run(options: ViewerOptions): Promise<void> {
   let active: SourceSelection | undefined;
   let journal: SessionJournal | undefined;
   let entries: FileEntry[] = [];
+  let sessionEntries: SessionEntry[] = [];
   let durableMessages: AgentMessage[] = [];
   const durableReplies = new Map<string, readonly string[]>();
   let live = new LiveState(source.root);
@@ -107,7 +108,7 @@ export async function run(options: ViewerOptions): Promise<void> {
   let rejected = "";
   const display: DisplayFlags = {
     toolOutputExpanded: signal(true),
-    hideToolActivity: signal(cfgDisplayHideToolActivity.get(settings)),
+    toolActivity: signal(cfgDisplayToolActivity.get(settings)),
     hideThinking: signal(cfgHideThinkingBlock.get(settings)),
     proseOnlyThinking: signal(cfgProseOnlyThinking.get(settings)),
     expandThinkingBlocks: signal(cfgExpandThinkingBlocks.get(settings)),
@@ -115,6 +116,7 @@ export async function run(options: ViewerOptions): Promise<void> {
     renderSvg: signal(cfgTuiRenderSvg.get(settings)),
     renderEmbeds: signal(cfgTuiRenderEmbeds.get(settings)),
     figureCell: signal<FigureCell | undefined>(undefined),
+    figureRows: signal<number | undefined>(undefined),
     tableCharts: () => false,
     shellVisualization: signal(cfgDisplayShellVisualization.get(settings)),
     mcpMarkdown: signal(cfgMcpRenderMarkdownResults.get(settings)),
@@ -123,6 +125,7 @@ export async function run(options: ViewerOptions): Promise<void> {
   const sessionCapabilities = {
     getCwd: () => active?.cwd ?? initial.cwd,
     getSessionId: () => entries.find((entry): entry is SessionHeader => entry.type === "session")?.id ?? "",
+    getEntries: () => sessionEntries,
     getArtifactsDir: () => journal?.file.slice(0, -6) ?? "",
     putBlobSync: existingBlobLink,
     putBlob: async (data: Buffer) => existingBlobLink(data),
@@ -138,7 +141,7 @@ export async function run(options: ViewerOptions): Promise<void> {
   } satisfies TranscriptPresenterSession & TranscriptReplayTarget["viewSession"];
   const messages: MessageFaceEnv = {
     expanded: display.toolOutputExpanded,
-    activityVisible: () => !display.hideToolActivity(),
+    activityVisible: () => display.toolActivity() !== "hidden",
     advisorCollapsedLines: () => cfgDisplayAdvisorCollapsedLines.get(settings),
     // A historical extension or skill is not loaded merely to display a journal.
     renderer: () => undefined,
@@ -174,7 +177,7 @@ export async function run(options: ViewerOptions): Promise<void> {
       transcriptBlocks: new WeakMap(),
       lastAssistantUsage: undefined,
       servedModelTracker: new ServedModelTracker(),
-      get hideToolActivity() { return display.hideToolActivity(); },
+      get toolActivity() { return display.toolActivity(); },
       present: (factory, options) => {
         const block = options?.before
           ? transcript.insertBefore(options.before, factory, options)
@@ -237,6 +240,7 @@ export async function run(options: ViewerOptions): Promise<void> {
     journal?.close();
     journal = undefined;
     entries = [];
+    sessionEntries = [];
     durableMessages = [];
     durableReplies.clear();
     live = new LiveState(source.root);
@@ -289,7 +293,6 @@ export async function run(options: ViewerOptions): Promise<void> {
     chat = new Transcript();
     context = replayTarget(chat);
     try {
-      const sessionEntries = entries.filter((entry): entry is SessionEntry => entry.type !== "session");
       const inFlightToolCallIds = new Set<string>();
       for (const entry of sessionEntries) {
         if (entry.type !== "message") continue;
@@ -377,6 +380,7 @@ export async function run(options: ViewerOptions): Promise<void> {
         if (header && binding.headerId && header.id !== binding.headerId) { rejected = token; throw new Error("Transcript session identity changed"); }
         if (header) binding.headerId = header.id;
         migrateToCurrentVersion(entries);
+        sessionEntries = entries.filter((entry): entry is SessionEntry => entry.type !== "session");
         await resolveBlobRefsInEntries(parsed.entries, blobs);
         if (parsed.malformedRecords) throw new Error("Native transcript contains malformed records");
       }
