@@ -389,8 +389,11 @@ def frozen_dependencies(runtime, bun):
         home = Path(temporary)
         environment = validation_environment(runtime, home)
         environment["BUN_INSTALL_CACHE_DIR"] = str(private_directory(runtime.parent.parent / "dependency-cache"))
-        # No scripts: prebuilt native installation is explicit and version checked.
+        # Skip dependency lifecycle hooks; prebuilt native installation is explicit and version checked.
         run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=environment, timeout=1800)
+        # Official source checkouts generate their bundled assets in root prepare.
+        if json_read(source / "package.json").get("scripts", {}).get("prepare"):
+            run([bun, "run", "prepare"], cwd=source, env=environment, timeout=300)
         tui = source / RESOURCE / "tui"
         if (tui / "main.ts").is_file():
             run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=tui, env=environment, timeout=300)

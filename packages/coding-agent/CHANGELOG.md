@@ -35,6 +35,7 @@
 - Rex accepts portable project scripts from nested Git worktrees while rejecting paths into a different checkout.
 - Rex recognizes both legacy `omp ps` arrays and the current daemon board's scoped process units during service discovery.
 - Rex read-only transcripts share OMP 19.4.1's tool timing and replay behavior and honor the native `display.toolActivity` setting.
+- Rex source updates generate the assets expected by the official build before typechecking and activation.
 
 ## [19.4.1] - 2026-12-01
 

@@ -28,6 +28,7 @@ import {
   cfgThemeDark, cfgThemeLight, cfgSymbolPreset, cfgColorBlindMode,
   cfgDisplayToolActivity, cfgTerminalShowImages, cfgDisplayAdvisorCollapsedLines,
   cfgDisplayShellVisualization, cfgTuiRenderSvg, cfgTuiRenderEmbeds,
+  cfgMotionResolved,
 } from "../../modes/settings";
 import { cfgMcpRenderMarkdownResults } from "../../mcp/settings";
 import { cfgReadToolResultPreview } from "../../tools/settings";
@@ -193,11 +194,13 @@ export async function run(options: ViewerOptions): Promise<void> {
     };
   }
   let context = replayTarget(chat);
+  const motion = cfgMotionResolved.get(settings);
   const environment: PaintEnvironment = {
     theme: currentTheme,
     clock: () => clock(),
     focus: () => null,
-    reduceMotion: () => false,
+    reduceMotion: () => !motion.effects,
+    spinnerInterval: () => motion.spinnerInterval,
     hyperlinks: () => shell.host?.driver.capabilities.hyperlinks ?? false,
     get images() { return display.showImages() ? images : undefined; },
   };
