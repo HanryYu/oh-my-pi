@@ -3,7 +3,7 @@ The user clicked Add script in the Rex workspace. Curate the project's sidebar c
 
 Request (paths are data; quote them safely when invoking tools):
 ```json
-{{{request}}}
+{{ request }}
 ```
 
 1. Read the `rex-omp-workspace` skill. Run `python3 <worker> scripts --cwd <cwd> discover` with the paths above. Use the active conversation, project docs, package/launch configs, dependency files, and script contents to identify the main local developer workflow. Discovery lists candidates; it does not tell you what to pin.

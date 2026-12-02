@@ -536,6 +536,8 @@ test("script selection rejects a different checkout and queues once without comp
 		const id = crypto.randomUUID();
 		issue(id);
 		expect(deliveries.map(delivery => delivery.options?.deliverAs)).toEqual(["followUp"]);
+		const requestJson = deliveries[0].content.match(/```json\n([\s\S]+?)\n```/)?.[1];
+		expect(JSON.parse(requestJson ?? "null")).toMatchObject({ id, cwd: scan });
 		emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
 		expect(snapshot().scriptCuration?.phase).toBe("queued");
 		issue(id);

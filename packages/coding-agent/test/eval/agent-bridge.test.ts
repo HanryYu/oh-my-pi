@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { runEvalAgent } from "@oh-my-pi/pi-coding-agent/eval/agent-bridge";
+import { type EvalAgentBridgeOptions, runEvalAgent } from "@oh-my-pi/pi-coding-agent/eval/agent-bridge";
 import { runEvalBudget } from "@oh-my-pi/pi-coding-agent/eval/budget-bridge";
 import { runEvalWait } from "@oh-my-pi/pi-coding-agent/eval/handle-bridge";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -146,20 +146,18 @@ describe("runEvalAgent turn budget", () => {
 		expect(recordEvalSubagentUsage).not.toHaveBeenCalled();
 	});
 	it("captures the outer eval call before a queued bare agent starts", async () => {
-		const agent: AgentDefinition = {
-			name: "task", description: "Task agent", systemPrompt: "Handle task", source: "bundled",
-		};
-		vi.spyOn(taskDiscovery, "discoverAgents").mockResolvedValue({ agents: [agent], projectAgentsDir: null });
-		const run = vi.spyOn(taskExecutor, "runSubprocess").mockResolvedValue(createResult());
-		const manager = new AsyncJobManager({});
-		jobManagers.add(manager);
+		mockTaskAgent();
+		const run = vi.spyOn(taskExecutor, "runSubprocess").mockResolvedValue(createResult(1));
+		const session = createBudgetSession(SessionManager.inMemory());
+		const manager = session.asyncJobManager;
+		if (!manager) throw new Error("Expected a budget session with an async job manager");
 		const release = Promise.withResolvers<void>();
 		const register = manager.register.bind(manager);
 		vi.spyOn(manager, "register").mockImplementation((kind, label, execute, options) =>
 			register(kind, label, async context => { await release.promise; return execute(context); }, options),
 		);
 		const options: EvalAgentBridgeOptions = {
-			session: { ...createBudgetSession(SessionManager.inMemory()), asyncJobManager: manager },
+			session,
 			parentToolCallId: "original-eval",
 		};
 		try {

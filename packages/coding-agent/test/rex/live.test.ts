@@ -154,7 +154,7 @@ function streamView() {
   const shell = new Shell();
   const display: DisplayFlags = {
     toolOutputExpanded: signal(false),
-    hideToolActivity: signal(false),
+    toolActivity: signal("detailed"),
     hideThinking: signal(false),
     proseOnlyThinking: signal(true),
     expandThinkingBlocks: signal(false),
@@ -162,6 +162,7 @@ function streamView() {
     renderSvg: signal(false),
     renderEmbeds: signal(false),
     figureCell: signal(undefined),
+    figureRows: signal(undefined),
     tableCharts: () => false,
     shellVisualization: signal(false),
     mcpMarkdown: signal(false),
@@ -178,7 +179,7 @@ function streamView() {
     linkTargets: () => new Map(),
     messages: {
       expanded: display.toolOutputExpanded,
-      activityVisible: () => true,
+      activityVisible: () => display.toolActivity() !== "hidden",
       advisorCollapsedLines: () => 3,
       renderer: () => undefined,
       onRenderError: (_type, error) => { throw error; },
@@ -196,7 +197,7 @@ function streamView() {
   return { view, display, text, dispose: () => { view.reset(); host.shell.transcript.clear(); shell.surface.dispose(); } };
 }
 
-test("19.2 stream presents actual reply/tool blocks in timeline order and follows expansion", () => {
+test("the native stream presents reply/tool blocks in timeline order and honors disclosure settings", () => {
   const state = streamView();
   try {
     const native = message("before-tool");
@@ -214,13 +215,17 @@ test("19.2 stream presents actual reply/tool blocks in timeline order and follow
     expect(compact).not.toContain("result-row-29");
     state.display.toolOutputExpanded.set(true);
     expect(state.text()).toContain("result-row-29");
+    state.display.toolActivity.set("hidden");
+    const hidden = state.text();
+    expect(hidden).toContain("after-tool");
+    expect(hidden).not.toContain("result-row-0");
     state.view.reset();
     expect(state.view.blocks()).toEqual([]);
     expect(state.view.container.length).toBe(0);
   } finally { state.dispose(); }
 });
 
-test("19.2 stream uses read-group content rendering rather than a text-only summary", () => {
+test("the native stream uses read-group content rendering rather than a text-only summary", () => {
   const state = streamView();
   try {
     const native = message("");
@@ -233,7 +238,7 @@ test("19.2 stream uses read-group content rendering rather than a text-only summ
   } finally { state.dispose(); }
 });
 
-test("19.2 streamed result replies disappear only when the matching durable reply exists", () => {
+test("native streamed result replies disappear only when the matching durable reply exists", () => {
   const state = streamView();
   try {
     const tool = { toolCallId: "reply-native", toolName: "fixture_tool", args: {}, partialResult: { content: [], details: { replies: ["live reply body"] } }, ended: false };
